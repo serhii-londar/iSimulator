@@ -230,7 +230,7 @@ final class UpdateManager: NSObject {
     progressVC.showWindow(nil)
     NSApp.activate(ignoringOtherApps: true)
 
-    let task = URLSession.shared.downloadTask(with: url) { [weak self] tempFileURL, _, error in
+    let task = URLSession.shared.downloadTask(with: url) { [weak self] tempFileURL, response, error in
       guard let self = self else { return }
       DispatchQueue.main.async {
         self.progressObservation?.invalidate()
@@ -248,6 +248,17 @@ final class UpdateManager: NSObject {
           self.presentErrorAlert(
             message: "Failed to download update.",
             details: error.localizedDescription)
+        }
+        return
+      }
+
+      if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
+        DispatchQueue.main.async {
+          self.progressWindowController?.close()
+          self.progressWindowController = nil
+          self.presentErrorAlert(
+            message: "Failed to download update.",
+            details: "Server returned status code \(httpResponse.statusCode).")
         }
         return
       }
@@ -382,6 +393,7 @@ final class UpdateManager: NSObject {
 
     for case let itemURL as URL in enumerator {
       if itemURL.pathExtension == "app" {
+        enumerator.skipDescendants()
         return itemURL
       }
     }
@@ -392,6 +404,7 @@ final class UpdateManager: NSObject {
     let pid = ProcessInfo.processInfo.processIdentifier
     let scriptURL = workDir.appendingPathComponent("relaunch.sh")
     let escapedTarget = shellQuoted(currentAppURL.path)
+    let escapedBackup = shellQuoted(workDir.appendingPathComponent("backup.app").path)
     let escapedNewApp = shellQuoted(newAppURL.path)
     let escapedWorkDir = shellQuoted(workDir.path)
 
@@ -400,10 +413,20 @@ final class UpdateManager: NSObject {
       while kill -0 \(pid) 2>/dev/null; do
         sleep 0.1
       done
-      rm -rf \(escapedTarget)
-      mv \(escapedNewApp) \(escapedTarget)
-      open -n \(escapedTarget)
-      rm -rf \(escapedWorkDir)
+      if [ -e \(escapedTarget) ]; then
+        mv \(escapedTarget) \(escapedBackup) || exit 1
+      fi
+      if mv \(escapedNewApp) \(escapedTarget); then
+        rm -rf \(escapedBackup)
+        open -n \(escapedTarget)
+        rm -rf \(escapedWorkDir)
+      else
+        if [ -e \(escapedBackup) ]; then
+          mv \(escapedBackup) \(escapedTarget)
+        fi
+        rm -rf \(escapedWorkDir)
+        exit 1
+      fi
       """
 
     do {

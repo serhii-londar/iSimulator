@@ -21,6 +21,7 @@
 		292EADAB1F458B3D009FC1ED /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 292EADA91F458B3D009FC1ED /* Main.storyboard */; };
 		292EADB61F458F5C009FC1ED /* BarManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 292EADB51F458F5C009FC1ED /* BarManager.swift */; };
 		293B2D401F4E9FF00009DA18 /* NSImage+Extension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 293B2D3F1F4E9FF00009DA18 /* NSImage+Extension.swift */; };
+		A1B2C3D41F4E9FF00009DA18 /* FileManager+Extension.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D31F4E9FF00009DA18 /* FileManager+Extension.swift */; };
 		293B2D421F4EA26B0009DA18 /* AppMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 293B2D411F4EA26B0009DA18 /* AppMenu.swift */; };
 		298B2DB71F5549B200D73AFA /* SKQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 298B2DB61F5549B200D73AFA /* SKQueue.swift */; };
 		29AFDFB01FBBDA6E00544CE5 /* Pair.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29AFDFAF1FBBDA6E00544CE5 /* Pair.swift */; };
@@ -55,6 +56,7 @@
 		292EADAC1F458B3D009FC1ED /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		292EADB51F458F5C009FC1ED /* BarManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BarManager.swift; sourceTree = "<group>"; };
 		293B2D3F1F4E9FF00009DA18 /* NSImage+Extension.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "NSImage+Extension.swift"; sourceTree = "<group>"; };
+		A1B2C3D31F4E9FF00009DA18 /* FileManager+Extension.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "FileManager+Extension.swift"; sourceTree = "<group>"; };
 		293B2D411F4EA26B0009DA18 /* AppMenu.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppMenu.swift; sourceTree = "<group>"; };
 		298B2DB61F5549B200D73AFA /* SKQueue.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SKQueue.swift; sourceTree = "<group>"; };
 		29AFDFAF1FBBDA6E00544CE5 /* Pair.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pair.swift; sourceTree = "<group>"; };
@@ -88,6 +90,7 @@
 			children = (
 				29157C541F4D56400069BDB6 /* Shell.swift */,
 				293B2D3F1F4E9FF00009DA18 /* NSImage+Extension.swift */,
+				A1B2C3D31F4E9FF00009DA18 /* FileManager+Extension.swift */,
 				298B2DB61F5549B200D73AFA /* SKQueue.swift */,
 				29B591971F581513006CDEC0 /* FileWatch.swift */,
 			);
@@ -241,6 +244,7 @@
 				29AFDFB01FBBDA6E00544CE5 /* Pair.swift in Sources */,
 				29157C601F4D6BFE0069BDB6 /* TotalModel.swift in Sources */,
 				293B2D401F4E9FF00009DA18 /* NSImage+Extension.swift in Sources */,
+				A1B2C3D41F4E9FF00009DA18 /* FileManager+Extension.swift in Sources */,
 				293B2D421F4EA26B0009DA18 /* AppMenu.swift in Sources */,
 				29157C5A1F4D65D70069BDB6 /* DeviceType.swift in Sources */,
 				291B421B1FBD75B500795FD4 /* PreferencesWindowController.swift in Sources */,

@@ -53,7 +53,7 @@ class DeviceMenuItem: NSMenuItem, NSMenuDelegate {
     totalSizeItem.indentationLevel = 1
     menu.addItem(totalSizeItem)
     let dataSizeItem = NSMenuItem(
-      title: "Data Size: \(device.formattedDataSize)", action: nil, keyEquivalent: "")
+      title: "Data Size: \(device.fastFormattedDataSize)", action: nil, keyEquivalent: "")
     dataSizeItem.indentationLevel = 1
     menu.addItem(dataSizeItem)
     menu.addItem(NSMenuItem.separator())
@@ -81,10 +81,12 @@ class DeviceMenuItem: NSMenuItem, NSMenuDelegate {
 
     DispatchQueue.global(qos: .utility).async { [weak self] in
       guard let self = self else { return }
-      let formatted = self.device.formattedTotalSize
+      let formattedTotal = self.device.formattedTotalSize
+      let formattedData = self.device.formattedDataSize
       DispatchQueue.main.async {
-        totalSizeItem.title = "Simulator Size: \(formatted)"
-        self.updateTitle(sizeText: formatted)
+        totalSizeItem.title = "Simulator Size: \(formattedTotal)"
+        dataSizeItem.title = "Data Size: \(formattedData)"
+        self.updateTitle(sizeText: formattedTotal)
       }
     }
   }
@@ -184,7 +186,7 @@ private func createDeviceActionItems(_ device: Device) -> [NSMenuItem] {
         if watchDevice.pairUDID != nil {
           return
         }
-        if device.pairs.contains(where: { $0.udid == device.udid }) {
+        if device.pairs.contains(where: { $0.udid == watchDevice.udid }) {
           return
         }
         let action = DevicePairAction.init(device: device, watchDevice: watchDevice)
@@ -253,9 +255,20 @@ class DevicePairAction: DeviceActionable {
   }
 
   @objc func perform() {
-    watchDevice.pair(to: device)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-      BarManager.default.refresh()
+    let targetWatch = watchDevice
+    let targetPhone = device
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        try targetWatch.pair(to: targetPhone)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+          BarManager.default.refresh()
+        }
+        ToastManager.shared.showToast(
+          message: "Paired \(targetWatch.name) with \(targetPhone.name)", iconName: "applewatch")
+      } catch {
+        ToastManager.shared.showToast(
+          message: "Failed to pair \(targetWatch.name)", iconName: "exclamationmark.triangle.fill")
+      }
     }
   }
 }
@@ -274,9 +287,19 @@ class DeviceUnpairAction: DeviceActionable {
   }
 
   @objc func perform() {
-    device.unpair()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-      BarManager.default.refresh()
+    let targetDevice = device
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        try targetDevice.unpair()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+          BarManager.default.refresh()
+        }
+        ToastManager.shared.showToast(
+          message: "Unpaired \(targetDevice.name)", iconName: "applewatch.slash")
+      } catch {
+        ToastManager.shared.showToast(
+          message: "Failed to unpair \(targetDevice.name)", iconName: "exclamationmark.triangle.fill")
+      }
     }
   }
 
@@ -302,15 +325,20 @@ class DeviceStateAction: DeviceActionable {
     let targetState = device.state
     let targetDevice = device
     DispatchQueue.global(qos: .userInitiated).async {
-      switch targetState {
-      case .booted:
-        try? targetDevice.shutdown()
+      do {
+        switch targetState {
+        case .booted:
+          try targetDevice.shutdown()
+          ToastManager.shared.showToast(
+            message: "Shutdown \(targetDevice.name)", iconName: "power")
+        case .shutdown:
+          try targetDevice.boot()
+          ToastManager.shared.showToast(
+            message: "Booted \(targetDevice.name)", iconName: "iphone")
+        }
+      } catch {
         ToastManager.shared.showToast(
-          message: "Shutdown \(targetDevice.name)", iconName: "power")
-      case .shutdown:
-        try? targetDevice.boot()
-        ToastManager.shared.showToast(
-          message: "Booted \(targetDevice.name)", iconName: "iphone")
+          message: error.localizedDescription, iconName: "exclamationmark.triangle.fill")
       }
     }
   }
@@ -406,7 +434,19 @@ class DeviceDeleteAction: DeviceActionable {
     NSApp.activate(ignoringOtherApps: true)
     let response = alert.runModal()
     if response == NSApplication.ModalResponse.alertFirstButtonReturn {
-      try? device.delete()
+      let targetDevice = device
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          try targetDevice.delete()
+          TotalModel.default.isForceUpdate = true
+          BarManager.default.refresh(immediate: true)
+          ToastManager.shared.showToast(
+            message: "Deleted \(targetDevice.name)", iconName: "trash.fill")
+        } catch {
+          ToastManager.shared.showToast(
+            message: "Failed to delete \(targetDevice.name)", iconName: "exclamationmark.triangle.fill")
+        }
+      }
     }
   }
 }
@@ -438,11 +478,20 @@ class DeviceAppearanceAction: DeviceActionable {
   }
 
   @objc func perform() {
-    device.setAppearance(appearance)
-    let modeName = appearance == .light ? "Light Mode" : "Dark Mode"
-    ToastManager.shared.showToast(
-      message: "\(device.name): Switched to \(modeName)",
-      iconName: appearance == .light ? "sun.max.fill" : "moon.fill")
+    let targetDevice = device
+    let targetAppearance = appearance
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        try targetDevice.setAppearance(targetAppearance)
+        let modeName = targetAppearance == .light ? "Light Mode" : "Dark Mode"
+        ToastManager.shared.showToast(
+          message: "\(targetDevice.name): Switched to \(modeName)",
+          iconName: targetAppearance == .light ? "sun.max.fill" : "moon.fill")
+      } catch {
+        ToastManager.shared.showToast(
+          message: "Failed to switch appearance", iconName: "exclamationmark.triangle.fill")
+      }
+    }
   }
 }
 
@@ -469,14 +518,23 @@ class DeviceStatusBarAction: DeviceActionable {
   }
 
   @objc func perform() {
-    if isOverride {
-      device.overrideStatusBar()
-      ToastManager.shared.showToast(
-        message: "\(device.name): Clean Status Bar Applied", iconName: "clock.fill")
-    } else {
-      device.clearStatusBar()
-      ToastManager.shared.showToast(
-        message: "\(device.name): Status Bar Overrides Cleared", iconName: "clock")
+    let targetDevice = device
+    let overrideBar = isOverride
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        if overrideBar {
+          try targetDevice.overrideStatusBar()
+          ToastManager.shared.showToast(
+            message: "\(targetDevice.name): Clean Status Bar Applied", iconName: "clock.fill")
+        } else {
+          try targetDevice.clearStatusBar()
+          ToastManager.shared.showToast(
+            message: "\(targetDevice.name): Status Bar Overrides Cleared", iconName: "clock")
+        }
+      } catch {
+        ToastManager.shared.showToast(
+          message: "Failed to update status bar", iconName: "exclamationmark.triangle.fill")
+      }
     }
   }
 }
@@ -539,9 +597,14 @@ class DeviceOpenURLAction: DeviceActionable {
         UserDefaults.standard.set(urlString, forKey: "iSimulator.lastOpenedURL")
         let targetDevice = device
         DispatchQueue.global(qos: .userInitiated).async {
-          targetDevice.openURL(urlString)
-          ToastManager.shared.showToast(
-            message: "\(targetDevice.name): Opened URL", iconName: "link")
+          do {
+            try targetDevice.openURL(urlString)
+            ToastManager.shared.showToast(
+              message: "\(targetDevice.name): Opened URL", iconName: "link")
+          } catch {
+            ToastManager.shared.showToast(
+              message: "Failed to open URL", iconName: "exclamationmark.triangle.fill")
+          }
         }
       }
     }

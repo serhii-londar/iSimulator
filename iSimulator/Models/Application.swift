@@ -24,13 +24,28 @@ class Application {
   let originImage: NSImage
   weak var device: Device!
   private(set) var linkURL: URL?
-  private var cachedTotalSize: UInt64?
+  private let sizeLock = NSLock()
+  private var _cachedTotalSize: UInt64?
+
+  private var cachedTotalSize: UInt64? {
+    get {
+      sizeLock.lock()
+      defer { sizeLock.unlock() }
+      return _cachedTotalSize
+    }
+    set {
+      sizeLock.lock()
+      _cachedTotalSize = newValue
+      sizeLock.unlock()
+    }
+  }
 
   var totalSize: UInt64 {
     if let cached = cachedTotalSize {
       return cached
     }
-    let total = sizeOfDirectory(sandboxDirUrl) + sizeOfDirectory(bundleDirUrl)
+    let fm = FileManager.default
+    let total = fm.directorySize(at: sandboxDirUrl) + fm.directorySize(at: bundleDirUrl)
     cachedTotalSize = total
     return total
   }
@@ -109,14 +124,9 @@ class Application {
     bundleShortVersion = aBundleShortVersion
     bundleVersion = aBundleVersion
 
-    var iconFiles =
-      ((appInfoDict["CFBundleIcons"] as? NSDictionary)?["CFBundlePrimaryIcon"] as? NSDictionary)?[
-        "CFBundleIconFiles"] as? [String]
-    if iconFiles == nil {
-      iconFiles = ["Icon.png"]
-    }
-    if let imageStr = iconFiles?.last,
-      let im = Application.loadIconImage(named: imageStr, in: appURL)
+    let iconCandidates = Application.iconCandidates(from: appInfoDict)
+    if let im = iconCandidates.lazy.compactMap({ Application.loadIconImage(named: $0, in: appURL) })
+      .first
     {
       originImage = im.appIcon(h: 512, scale: 1)
       image = im.appIcon()
@@ -124,6 +134,31 @@ class Application {
       originImage = appOriginImage
       image = appImage
     }
+  }
+
+  private static func iconCandidates(from infoDict: NSDictionary) -> [String] {
+    var candidates: [String] = []
+    let bundleIconsKeys = ["CFBundleIcons", "CFBundleIcons~ipad"]
+    for iconsKey in bundleIconsKeys {
+      if let iconsDict = infoDict[iconsKey] as? NSDictionary,
+        let primaryIcon = iconsDict["CFBundlePrimaryIcon"] as? NSDictionary
+      {
+        if let files = primaryIcon["CFBundleIconFiles"] as? [String] {
+          candidates.append(contentsOf: files.reversed())
+        }
+        if let iconName = primaryIcon["CFBundleIconName"] as? String {
+          candidates.append(iconName)
+        }
+      }
+    }
+    if let topLevelFiles = infoDict["CFBundleIconFiles"] as? [String] {
+      candidates.append(contentsOf: topLevelFiles.reversed())
+    }
+    if let iconFile = infoDict["CFBundleIconFile"] as? String {
+      candidates.append(iconFile)
+    }
+    candidates.append(contentsOf: ["AppIcon", "Icon.png"])
+    return candidates
   }
 
   private static func loadIconImage(named iconName: String, in appURL: URL) -> NSImage? {
@@ -162,20 +197,31 @@ class Application {
 // MARK: - Application Action
 extension Application {
 
-  func launch() {
+  @discardableResult
+  func launch() throws -> Bool {
     if device.state == .shutdown {
-      try? device.boot()
+      try device.boot()
     }
-    shell("/usr/bin/xcrun", arguments: "simctl", "launch", device.udid, bundleID)
+    let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "launch", device.udid, bundleID)
+    if result.status != 0 {
+      throw Device.simctlError(result, fallback: "Failed to launch \(bundleDisplayName)")
+    }
+    return true
   }
 
-  func terminate() {
-    shell("/usr/bin/xcrun", arguments: "simctl", "terminate", device.udid, bundleID)
+  @discardableResult
+  func terminate() throws -> Bool {
+    let result = shellResult(
+      "/usr/bin/xcrun", arguments: "simctl", "terminate", device.udid, bundleID)
+    if result.status != 0 {
+      throw Device.simctlError(result, fallback: "Failed to terminate \(bundleDisplayName)")
+    }
+    return true
   }
 
   func uninstall() {
     if device.state == .booted {
-      self.terminate()
+      _ = try? self.terminate()
     }
     _ = shell("/usr/bin/xcrun", arguments: "simctl", "uninstall", device.udid, bundleID)
     let fm = FileManager.default
@@ -190,20 +236,28 @@ extension Application {
     }
   }
 
-  func resetContent() {
+  func resetContent(includeHidden: Bool = false) {
+    let options: FileManager.DirectoryEnumerationOptions =
+      includeHidden
+      ? [] : [.skipsHiddenFiles, .skipsPackageDescendants, .skipsSubdirectoryDescendants]
     let contents = try? FileManager.default.contentsOfDirectory(
-      at: sandboxDirUrl, includingPropertiesForKeys: [],
-      options: [.skipsHiddenFiles, .skipsPackageDescendants, .skipsSubdirectoryDescendants])
+      at: sandboxDirUrl, includingPropertiesForKeys: [], options: options)
     contents?.forEach({ (url) in
       try? FileManager.default.removeItem(at: url)
     })
   }
 
-  func sendPushNotification(payloadURL: URL) {
+  @discardableResult
+  func sendPushNotification(payloadURL: URL) throws -> Bool {
     if device.state == .shutdown {
-      try? device.boot()
+      try device.boot()
     }
-    shell("/usr/bin/xcrun", arguments: "simctl", "push", device.udid, bundleID, payloadURL.path)
+    let result = shellResult(
+      "/usr/bin/xcrun", arguments: "simctl", "push", device.udid, bundleID, payloadURL.path)
+    if result.status != 0 {
+      throw Device.simctlError(result, fallback: "Failed to send push notification")
+    }
+    return true
   }
 
   // MARK: - Sandbox Snapshots
@@ -218,40 +272,75 @@ extension Application {
     return dir
   }
 
+  func validatedSnapshotURL(named name: String) -> URL? {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty,
+      trimmed != ".",
+      trimmed != "..",
+      !trimmed.contains("/"),
+      !trimmed.contains("\\"),
+      !trimmed.contains("\0")
+    else {
+      return nil
+    }
+    let baseDir = snapshotsDirectoryURL.standardizedFileURL
+    let candidate = baseDir.appendingPathComponent(trimmed).standardizedFileURL
+    guard candidate.path.hasPrefix(baseDir.path + "/") else {
+      return nil
+    }
+    return candidate
+  }
+
   func listSnapshots() -> [String] {
     let contents =
       (try? FileManager.default.contentsOfDirectory(
         at: snapshotsDirectoryURL, includingPropertiesForKeys: [.isDirectoryKey],
         options: [.skipsHiddenFiles])) ?? []
-    return contents.map { $0.lastPathComponent }
+    return contents.map { $0.lastPathComponent }.sorted()
   }
 
-  func saveSnapshot(named name: String) {
-    let snapshotURL = snapshotsDirectoryURL.appendingPathComponent(name)
+  @discardableResult
+  func saveSnapshot(named name: String) -> Bool {
+    guard let snapshotURL = validatedSnapshotURL(named: name) else { return false }
     if FileManager.default.fileExists(atPath: snapshotURL.path) {
       try? FileManager.default.removeItem(at: snapshotURL)
     }
-    try? FileManager.default.copyItem(at: sandboxDirUrl, to: snapshotURL)
+    do {
+      try FileManager.default.copyItem(at: sandboxDirUrl, to: snapshotURL)
+      return true
+    } catch {
+      return false
+    }
   }
 
-  func restoreSnapshot(named name: String) {
-    let snapshotURL = snapshotsDirectoryURL.appendingPathComponent(name)
-    guard FileManager.default.fileExists(atPath: snapshotURL.path) else { return }
+  @discardableResult
+  func restoreSnapshot(named name: String) -> Bool {
+    guard let snapshotURL = validatedSnapshotURL(named: name),
+      FileManager.default.fileExists(atPath: snapshotURL.path)
+    else { return false }
 
-    terminate()
-    resetContent()
+    if device.state == .booted {
+      _ = try? terminate()
+    }
+    resetContent(includeHidden: true)
 
     let contents =
       (try? FileManager.default.contentsOfDirectory(
         at: snapshotURL, includingPropertiesForKeys: nil, options: [])) ?? []
+    var allSucceeded = true
     contents.forEach { itemURL in
       let destURL = sandboxDirUrl.appendingPathComponent(itemURL.lastPathComponent)
-      try? FileManager.default.copyItem(at: itemURL, to: destURL)
+      do {
+        try FileManager.default.copyItem(at: itemURL, to: destURL)
+      } catch {
+        allSucceeded = false
+      }
     }
+    return allSucceeded
   }
 
   func deleteSnapshot(named name: String) {
-    let snapshotURL = snapshotsDirectoryURL.appendingPathComponent(name)
+    guard let snapshotURL = validatedSnapshotURL(named: name) else { return }
     try? FileManager.default.removeItem(at: snapshotURL)
   }
 
@@ -294,53 +383,27 @@ extension Application {
     }
   }
 
-  func setPrivacy(service: PrivacyService, action: PrivacyAction) {
-    shell(
+  @discardableResult
+  func setPrivacy(service: PrivacyService, action: PrivacyAction) throws -> Bool {
+    let result = shellResult(
       "/usr/bin/xcrun", arguments: "simctl", "privacy", device.udid, action.rawValue,
       service.rawValue, bundleID)
+    if result.status != 0 {
+      throw Device.simctlError(result, fallback: "Failed to update privacy permission")
+    }
+    return true
   }
 
   func size(_ closure: @escaping (_ sandboxSize: UInt64, _ bundleSize: UInt64) -> Void) {
     DispatchQueue.global(qos: .utility).async {
-      let sandboxSize = self.sizeOfDirectory(self.sandboxDirUrl)
-      let bundleSize = self.sizeOfDirectory(self.bundleDirUrl)
+      let fm = FileManager.default
+      let sandboxSize = fm.directorySize(at: self.sandboxDirUrl)
+      let bundleSize = fm.directorySize(at: self.bundleDirUrl)
       self.cachedTotalSize = sandboxSize + bundleSize
       DispatchQueue.main.async {
         closure(sandboxSize, bundleSize)
       }
     }
-  }
-
-  private func sizeOfDirectory(_ dir: URL) -> UInt64 {
-    let fm = FileManager.default
-    guard fm.fileExists(atPath: dir.path) else { return 0 }
-    let resourceKeys: Set<URLResourceKey> = [
-      .isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey,
-    ]
-    guard
-      let enumerator = fm.enumerator(
-        at: dir,
-        includingPropertiesForKeys: Array(resourceKeys),
-        options: [],
-        errorHandler: { _, _ in true }
-      )
-    else {
-      return 0
-    }
-    var size: UInt64 = 0
-    for case let fileUrl as URL in enumerator {
-      guard let values = try? fileUrl.resourceValues(forKeys: resourceKeys),
-        values.isRegularFile == true
-      else {
-        continue
-      }
-      if let allocated = values.totalFileAllocatedSize {
-        size += UInt64(allocated)
-      } else if let fileSize = values.fileSize {
-        size += UInt64(fileSize)
-      }
-    }
-    return size
   }
 }
 
@@ -375,8 +438,10 @@ extension Application {
     }
     let bundleURL = url.appendingPathComponent("Bundle")
     let sandboxURL = url.appendingPathComponent("Sandbox")
-    createSymbolicLink(at: bundleURL, withDestinationURL: self.bundleDirUrl)
-    createSymbolicLink(at: sandboxURL, withDestinationURL: self.sandboxDirUrl)
+    FileManager.default.createOrUpdateSymbolicLink(
+      at: bundleURL, withDestinationURL: self.bundleDirUrl)
+    FileManager.default.createOrUpdateSymbolicLink(
+      at: sandboxURL, withDestinationURL: self.sandboxDirUrl)
     /*
      ❌❌
      options:0 or excludeQuickDrawElementsIconCreationOption会造成内存飙升，内存泄漏
@@ -385,24 +450,6 @@ extension Application {
      http://codefromabove.com/2015/03/programmatically-adding-an-icon-to-a-folder-or-file/
      */
     NSWorkspace.shared.setIcon(self.originImage, forFile: url.path, options: [])
-  }
-
-  /*
-   1. createSymbolicLink的时候，要先做判断，已经存在则不处理。
-   2. 对于Apple Watch模拟器，当调试/安装App的时候，（可能）会形成一个新的App，App的UDID不同。
-   所以新的App和之前App的bundleDirUrl、sandboxDirUrl均不同，但却是同一个App，也就是我们要创建的虚拟文件
-   bundleURL、sandboxURL却相同，这时候createSymbolicLink方法会报错（文件已经存在，无法创建），也就是无法更
-   新到新的连接，重新创建link的时候，先remove
-   */
-  private func createSymbolicLink(at url: URL, withDestinationURL destURL: URL) {
-    if let destinationUrlPath = try? FileManager.default.destinationOfSymbolicLink(
-      atPath: url.path),
-      destinationUrlPath == destURL.path
-    {
-      return
-    }
-    try? FileManager.default.removeItem(at: url)
-    try? FileManager.default.createSymbolicLink(at: url, withDestinationURL: destURL)
   }
 
   /*

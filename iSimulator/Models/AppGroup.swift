@@ -53,16 +53,7 @@ extension AppGroup {
         }
         url.appendPathComponent(self.id)
         self.linkURL = url
-        createSymbolicLink(at: url, withDestinationURL: fileURL)
-    }
-    
-    private func createSymbolicLink(at url: URL, withDestinationURL destURL: URL) {
-        if let destinationUrlPath = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path),
-            destinationUrlPath == destURL.path{
-            return
-        }
-        try? FileManager.default.removeItem(at: url)
-        try? FileManager.default.createSymbolicLink(at: url, withDestinationURL: destURL)
+        FileManager.default.createOrUpdateSymbolicLink(at: url, withDestinationURL: fileURL)
     }
     
 }

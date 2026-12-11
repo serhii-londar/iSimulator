@@ -58,9 +58,10 @@ class AppMenu: NSMenu, NSMenuDelegate {
     self.insertItem(createOtherSimLunchAppItem(), at: 2)
     self.addItem(createSnapshotMenuItem())
     self.addItem(createPrivacyMenuItem())
-    if let item = createDatabaseInspectorItem() {
-      self.addItem(item)
-    }
+    let dbPlaceholder = NSMenuItem(title: "Open Database", action: nil, keyEquivalent: "")
+    dbPlaceholder.isHidden = true
+    self.addItem(dbPlaceholder)
+    populateDatabaseInspectorItemAsync(dbPlaceholder)
     if let item = createPreferencesInspectorItem() {
       self.addItem(item)
     }
@@ -151,42 +152,47 @@ class AppMenu: NSMenu, NSMenuDelegate {
     return item
   }
 
-  func createDatabaseInspectorItem() -> NSMenuItem? {
-    let all = FileManager.default.enumerator(
-      at: app.sandboxDirUrl, includingPropertiesForKeys: nil,
-      options: [.skipsHiddenFiles, .skipsPackageDescendants])
-    var dbFilePaths: [String] = []
-    let validExtensions = ["sqlite", "db", "storedata", "realm"]
-    while let fileUrl = all?.nextObject() as? URL {
-      if validExtensions.contains(fileUrl.pathExtension.lowercased()) {
-        dbFilePaths.append(fileUrl.path)
+  func populateDatabaseInspectorItemAsync(_ item: NSMenuItem) {
+    let sandboxURL = app.sandboxDirUrl
+    DispatchQueue.global(qos: .utility).async { [weak item] in
+      let all = FileManager.default.enumerator(
+        at: sandboxURL, includingPropertiesForKeys: nil,
+        options: [.skipsHiddenFiles, .skipsPackageDescendants])
+      var dbFilePaths: [String] = []
+      let validExtensions = ["sqlite", "db", "storedata", "realm"]
+      while let fileUrl = all?.nextObject() as? URL {
+        if validExtensions.contains(fileUrl.pathExtension.lowercased()) {
+          dbFilePaths.append(fileUrl.path)
+        }
       }
-    }
-    guard !dbFilePaths.isEmpty else { return nil }
+      guard !dbFilePaths.isEmpty else { return }
 
-    if dbFilePaths.count == 1 {
-      let path = dbFilePaths[0]
-      let filename = URL(fileURLWithPath: path).lastPathComponent
-      let action = AppFileOpenAction(title: "Open Database (\(filename))", path: path)
-      let item = NSMenuItem(
-        title: action.title, action: #selector(AppFileOpenAction.perform), keyEquivalent: "")
-      item.target = action as AnyObject
-      item.representedObject = action
-      return item
-    } else {
-      let item = NSMenuItem(title: "Open Database", action: nil, keyEquivalent: "")
-      let submenu = NSMenu()
-      dbFilePaths.forEach { path in
-        let filename = URL(fileURLWithPath: path).lastPathComponent
-        let action = AppFileOpenAction(title: filename, path: path)
-        let menuItem = NSMenuItem(
-          title: action.title, action: #selector(AppFileOpenAction.perform), keyEquivalent: "")
-        menuItem.target = action as AnyObject
-        menuItem.representedObject = action
-        submenu.addItem(menuItem)
+      DispatchQueue.main.async {
+        guard let item = item else { return }
+        if dbFilePaths.count == 1 {
+          let path = dbFilePaths[0]
+          let filename = URL(fileURLWithPath: path).lastPathComponent
+          let action = AppFileOpenAction(title: "Open Database (\(filename))", path: path)
+          item.title = action.title
+          item.action = #selector(AppFileOpenAction.perform)
+          item.target = action as AnyObject
+          item.representedObject = action
+        } else {
+          let submenu = NSMenu()
+          dbFilePaths.forEach { path in
+            let filename = URL(fileURLWithPath: path).lastPathComponent
+            let action = AppFileOpenAction(title: filename, path: path)
+            let menuItem = NSMenuItem(
+              title: action.title, action: #selector(AppFileOpenAction.perform), keyEquivalent: "")
+            menuItem.target = action as AnyObject
+            menuItem.representedObject = action
+            submenu.addItem(menuItem)
+          }
+          item.title = "Open Database"
+          item.submenu = submenu
+        }
+        item.isHidden = false
       }
-      item.submenu = submenu
-      return item
     }
   }
 
@@ -284,45 +290,6 @@ class AppMenu: NSMenu, NSMenuDelegate {
     item.submenu = submenu
     return item
   }
-
-  func createRealmAppItem() -> NSMenuItem? {
-    let all = FileManager.default.enumerator(
-      at: app.sandboxDirUrl, includingPropertiesForKeys: nil,
-      options: [.skipsHiddenFiles, .skipsPackageDescendants])
-    var realmFilePaths: [String] = []
-    while let fileUrl = all?.nextObject() as? URL {
-      if fileUrl.pathExtension.lowercased() == "realm" {
-        realmFilePaths.append(fileUrl.path)
-      }
-    }
-    guard !realmFilePaths.isEmpty else {
-      return nil
-    }
-    if realmFilePaths.count == 1 {
-      let action = AppRealmAction.init("Open Realm Database", path: realmFilePaths[0])
-      let item = NSMenuItem.init(
-        title: action.title, action: #selector(action.perform), keyEquivalent: "")
-      item.target = action as AnyObject
-      item.image = action.icon
-      item.representedObject = action
-      return item
-    } else {
-      let item = NSMenuItem.init(title: "Open Realm Database", action: nil, keyEquivalent: "")
-      item.image = #imageLiteral(resourceName: "realmAppActionIcon")
-      let submenu = NSMenu()
-      realmFilePaths.forEach { (path) in
-        let action = AppRealmAction.init(
-          URL.init(fileURLWithPath: path).lastPathComponent, path: path)
-        let item = NSMenuItem.init(
-          title: action.title, action: #selector(action.perform), keyEquivalent: "")
-        item.target = action as AnyObject
-        item.representedObject = action
-        submenu.addItem(item)
-      }
-      item.submenu = submenu
-      return item
-    }
-  }
 }
 
 protocol AppActionable {
@@ -385,8 +352,20 @@ class DeviceLaunchOtherAppAction: AppActionable {
     self.title = device.name
   }
   @objc func perform() {
-    device.installApp(app)
-    device.launch(appBundleId: app.bundleID)
+    let targetApp = app
+    let targetDevice = device
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        try targetDevice.installApp(targetApp)
+        try targetDevice.launch(appBundleId: targetApp.bundleID)
+        ToastManager.shared.showToast(
+          message: "Launched \(targetApp.bundleDisplayName) on \(targetDevice.name)",
+          iconName: "play.fill")
+      } catch {
+        ToastManager.shared.showToast(
+          message: error.localizedDescription, iconName: "exclamationmark.triangle.fill")
+      }
+    }
   }
   var isAvailable: Bool = true
   var icon: NSImage?
@@ -442,9 +421,14 @@ class AppLaunchAction: AppActionable {
   @objc func perform() {
     let targetApp = app
     DispatchQueue.global(qos: .userInitiated).async {
-      targetApp.launch()
-      ToastManager.shared.showToast(
-        message: "Launched \(targetApp.bundleDisplayName)", iconName: "play.fill")
+      do {
+        try targetApp.launch()
+        ToastManager.shared.showToast(
+          message: "Launched \(targetApp.bundleDisplayName)", iconName: "play.fill")
+      } catch {
+        ToastManager.shared.showToast(
+          message: error.localizedDescription, iconName: "exclamationmark.triangle.fill")
+      }
     }
   }
   var isAvailable: Bool = true
@@ -460,9 +444,14 @@ class AppTerminateAction: AppActionable {
   @objc func perform() {
     let targetApp = app
     DispatchQueue.global(qos: .userInitiated).async {
-      targetApp.terminate()
-      ToastManager.shared.showToast(
-        message: "Terminated \(targetApp.bundleDisplayName)", iconName: "stop.fill")
+      do {
+        try targetApp.terminate()
+        ToastManager.shared.showToast(
+          message: "Terminated \(targetApp.bundleDisplayName)", iconName: "stop.fill")
+      } catch {
+        ToastManager.shared.showToast(
+          message: error.localizedDescription, iconName: "exclamationmark.triangle.fill")
+      }
     }
   }
   var isAvailable: Bool {
@@ -489,7 +478,15 @@ class AppResetAction: AppActionable {
     NSApp.activate(ignoringOtherApps: true)
     let response = alert.runModal()
     if response == NSApplication.ModalResponse.alertFirstButtonReturn {
-      app.resetContent()
+      let targetApp = app
+      DispatchQueue.global(qos: .userInitiated).async {
+        if targetApp.device.state == .booted {
+          _ = try? targetApp.terminate()
+        }
+        targetApp.resetContent()
+        ToastManager.shared.showToast(
+          message: "Reset content for \(targetApp.bundleDisplayName)", iconName: "arrow.counterclockwise")
+      }
     }
 
   }
@@ -637,9 +634,14 @@ class AppSendPushAction: AppActionable {
       if response == .OK, let url = openPanel.url {
         let targetApp = self.app
         DispatchQueue.global(qos: .userInitiated).async {
-          targetApp.sendPushNotification(payloadURL: url)
-          ToastManager.shared.showToast(
-            message: "Sent push to \(targetApp.bundleDisplayName)", iconName: "bell.fill")
+          do {
+            try targetApp.sendPushNotification(payloadURL: url)
+            ToastManager.shared.showToast(
+              message: "Sent push to \(targetApp.bundleDisplayName)", iconName: "bell.fill")
+          } catch {
+            ToastManager.shared.showToast(
+              message: error.localizedDescription, iconName: "exclamationmark.triangle.fill")
+          }
         }
       }
     }
@@ -674,11 +676,21 @@ class AppSaveSnapshotAction: AppActionable {
     if response == .alertFirstButtonReturn {
       let name = inputTextField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
       if !name.isEmpty {
+        guard app.validatedSnapshotURL(named: name) != nil else {
+          ToastManager.shared.showToast(
+            message: "Invalid snapshot name", iconName: "exclamationmark.triangle.fill")
+          return
+        }
         let targetApp = app
         DispatchQueue.global(qos: .userInitiated).async {
-          targetApp.saveSnapshot(named: name)
-          ToastManager.shared.showToast(
-            message: "Saved snapshot '\(name)'", iconName: "archivebox.fill")
+          if targetApp.saveSnapshot(named: name) {
+            ToastManager.shared.showToast(
+              message: "Saved snapshot '\(name)'", iconName: "archivebox.fill")
+          } else {
+            ToastManager.shared.showToast(
+              message: "Failed to save snapshot '\(name)'",
+              iconName: "exclamationmark.triangle.fill")
+          }
         }
       }
     }
@@ -708,9 +720,14 @@ class AppRestoreSnapshotAction {
       let targetApp = app
       let name = snapshotName
       DispatchQueue.global(qos: .userInitiated).async {
-        targetApp.restoreSnapshot(named: name)
-        ToastManager.shared.showToast(
-          message: "Restored snapshot '\(name)'", iconName: "arrow.counterclockwise")
+        if targetApp.restoreSnapshot(named: name) {
+          ToastManager.shared.showToast(
+            message: "Restored snapshot '\(name)'", iconName: "arrow.counterclockwise")
+        } else {
+          ToastManager.shared.showToast(
+            message: "Failed to restore snapshot '\(name)'",
+            iconName: "exclamationmark.triangle.fill")
+        }
       }
     }
   }
@@ -819,12 +836,17 @@ class AppPrivacyAction {
     let targetService = service
     let targetAction = action
     DispatchQueue.global(qos: .userInitiated).async {
-      targetApp.setPrivacy(service: targetService, action: targetAction)
-      ToastManager.shared.showToast(
-        message:
-          "\(targetAction.displayName) \(targetService.displayName) for \(targetApp.bundleDisplayName)",
-        iconName: "hand.raised.fill"
-      )
+      do {
+        try targetApp.setPrivacy(service: targetService, action: targetAction)
+        ToastManager.shared.showToast(
+          message:
+            "\(targetAction.displayName) \(targetService.displayName) for \(targetApp.bundleDisplayName)",
+          iconName: "hand.raised.fill"
+        )
+      } catch {
+        ToastManager.shared.showToast(
+          message: error.localizedDescription, iconName: "exclamationmark.triangle.fill")
+      }
     }
   }
 }

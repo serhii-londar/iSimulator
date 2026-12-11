@@ -33,7 +33,21 @@ struct TotalModelDump: Decodable {
 class TotalModel {
     
     static let `default` = TotalModel()
-    var isForceUpdate = true
+    private let stateLock = NSLock()
+    private let updateLock = NSLock()
+    private var _isForceUpdate = true
+    var isForceUpdate: Bool {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _isForceUpdate
+        }
+        set {
+            stateLock.lock()
+            _isForceUpdate = newValue
+            stateLock.unlock()
+        }
+    }
     
     private var lastXcodePath = ""
     private var isXcode9OrGreater = false
@@ -61,6 +75,8 @@ class TotalModel {
     
     ///该方法： 耗时 && 阻塞
     func update() {
+        updateLock.lock()
+        defer { updateLock.unlock() }
         let xcodePath = self.xcodePath()
         if lastXcodePath != xcodePath {
             isForceUpdate = true

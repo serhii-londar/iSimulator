@@ -89,10 +89,10 @@ class DeviceCreateAction {
       if !nameField.stringValue.isEmpty {
         simName = nameField.stringValue
       }
-      let result = shell(
+      let result = shellResult(
         "/usr/bin/xcrun", arguments: "simctl", "create", simName, deviceType.identifier,
         runtime.identifier)
-      if result.outStr.isEmpty {
+      if result.status != 0 || result.outStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         createFail(error: result.err, name: simName)
       } else {
         createSuccess(udid: result.outStr, name: simName)

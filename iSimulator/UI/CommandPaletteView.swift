@@ -79,91 +79,115 @@ class CommandPaletteViewModel: ObservableObject {
   }
 
   func loadItems() {
-    var result: [CommandPaletteItem] = []
-    TotalModel.default.update()
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      var result: [CommandPaletteItem] = []
+      TotalModel.default.update()
 
-    TotalModel.default.runtimes.forEach { runtime in
-      runtime.devices.forEach { device in
-        let isBooted = device.state == .booted
+      TotalModel.default.runtimes.forEach { runtime in
+        runtime.devices.forEach { device in
+          let isBooted = device.state == .booted
 
-        // Device Action
-        result.append(
-          CommandPaletteItem(
-            title: device.name,
-            subtitle:
-              "\(isBooted ? "Shutdown" : "Boot") • \(runtime.name) • \(device.formattedTotalSize)",
-            iconName: isBooted ? "iphone" : "iphone.slash",
-            category: "Simulator",
-            isBooted: isBooted,
-            action: {
-              DispatchQueue.global(qos: .userInitiated).async {
-                if isBooted {
-                  try? device.shutdown()
-                  ToastManager.shared.showToast(
-                    message: "Shutdown \(device.name)", iconName: "power")
-                } else {
-                  try? device.boot()
-                  ToastManager.shared.showToast(
-                    message: "Booted \(device.name)", iconName: "iphone")
-                }
-              }
-            }
-          ))
-
-        // Device Applications
-        device.applications.forEach { app in
+          // Device Action
           result.append(
             CommandPaletteItem(
-              title: app.bundleDisplayName,
-              subtitle: "Launch • \(app.bundleID) • \(device.name)",
-              iconName: "app.fill",
-              category: "App",
+              title: device.name,
+              subtitle:
+                "\(isBooted ? "Shutdown" : "Boot") • \(runtime.name) • \(device.formattedTotalSize)",
+              iconName: isBooted ? "iphone" : "iphone.slash",
+              category: "Simulator",
               isBooted: isBooted,
               action: {
                 DispatchQueue.global(qos: .userInitiated).async {
-                  app.launch()
-                  ToastManager.shared.showToast(
-                    message: "Launched \(app.bundleDisplayName)", iconName: "play.fill")
+                  do {
+                    if isBooted {
+                      try device.shutdown()
+                      ToastManager.shared.showToast(
+                        message: "Shutdown \(device.name)", iconName: "power")
+                    } else {
+                      try device.boot()
+                      ToastManager.shared.showToast(
+                        message: "Booted \(device.name)", iconName: "iphone")
+                    }
+                  } catch {
+                    ToastManager.shared.showToast(
+                      message: error.localizedDescription,
+                      iconName: "exclamationmark.triangle.fill")
+                  }
                 }
               }
             ))
+
+          // Device Applications
+          device.applications.forEach { app in
+            result.append(
+              CommandPaletteItem(
+                title: app.bundleDisplayName,
+                subtitle: "Launch • \(app.bundleID) • \(device.name)",
+                iconName: "app.fill",
+                category: "App",
+                isBooted: isBooted,
+                action: {
+                  DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                      try app.launch()
+                      ToastManager.shared.showToast(
+                        message: "Launched \(app.bundleDisplayName)", iconName: "play.fill")
+                    } catch {
+                      ToastManager.shared.showToast(
+                        message: error.localizedDescription,
+                        iconName: "exclamationmark.triangle.fill")
+                    }
+                  }
+                }
+              ))
+          }
         }
       }
+
+      result.append(
+        CommandPaletteItem(
+          title: "Delete Unavailable Simulators",
+          subtitle: "Free disk space by removing unavailable CoreSimulator devices",
+          iconName: "trash",
+          category: "Action",
+          isBooted: nil,
+          action: {
+            DispatchQueue.global(qos: .userInitiated).async {
+              let shellRes = shellResult(
+                "/usr/bin/xcrun", arguments: "simctl", "delete", "unavailable")
+              TotalModel.default.isForceUpdate = true
+              BarManager.default.refresh()
+              if shellRes.status == 0 {
+                ToastManager.shared.showToast(
+                  message: "Deleted unavailable simulators", iconName: "trash.fill")
+              } else {
+                ToastManager.shared.showToast(
+                  message: "Failed to delete unavailable simulators",
+                  iconName: "exclamationmark.triangle.fill")
+              }
+            }
+          }
+        ))
+
+      result.append(
+        CommandPaletteItem(
+          title: "Preferences...",
+          subtitle: "Configure iSimulator data directory, shortcuts, and pinned items",
+          iconName: "gearshape",
+          category: "Action",
+          isBooted: nil,
+          action: {
+            DispatchQueue.main.async {
+              BarManager.default.openPreferences()
+            }
+          }
+        ))
+
+      DispatchQueue.main.async {
+        self?.items = result
+        self?.selectedIndex = 0
+      }
     }
-
-    result.append(
-      CommandPaletteItem(
-        title: "Delete Unavailable Simulators",
-        subtitle: "Free disk space by removing unavailable CoreSimulator devices",
-        iconName: "trash",
-        category: "Action",
-        isBooted: nil,
-        action: {
-          DispatchQueue.global(qos: .userInitiated).async {
-            shell("/usr/bin/xcrun", arguments: "simctl", "delete", "unavailable")
-            BarManager.default.refresh()
-            ToastManager.shared.showToast(
-              message: "Deleted unavailable simulators", iconName: "trash.fill")
-          }
-        }
-      ))
-
-    result.append(
-      CommandPaletteItem(
-        title: "Preferences...",
-        subtitle: "Configure iSimulator data directory, shortcuts, and pinned items",
-        iconName: "gearshape",
-        category: "Action",
-        isBooted: nil,
-        action: {
-          DispatchQueue.main.async {
-            BarManager.default.openPreferences()
-          }
-        }
-      ))
-
-    self.items = result
-    self.selectedIndex = 0
   }
 }
 

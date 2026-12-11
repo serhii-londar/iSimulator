@@ -236,11 +236,17 @@ class BarManager {
     NSApp.activate(ignoringOtherApps: true)
     if alert.runModal() == .alertFirstButtonReturn {
       DispatchQueue.global(qos: .userInitiated).async {
-        _ = shell("/usr/bin/xcrun", arguments: "simctl", "delete", "unavailable")
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "delete", "unavailable")
         TotalModel.default.isForceUpdate = true
         self.refresh()
-        ToastManager.shared.showToast(
-          message: "Deleted unavailable simulators", iconName: "trash.fill")
+        if result.status == 0 {
+          ToastManager.shared.showToast(
+            message: "Deleted unavailable simulators", iconName: "trash.fill")
+        } else {
+          ToastManager.shared.showToast(
+            message: "Failed to delete unavailable simulators",
+            iconName: "exclamationmark.triangle.fill")
+        }
       }
     }
   }

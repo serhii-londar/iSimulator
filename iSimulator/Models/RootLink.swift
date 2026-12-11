@@ -34,10 +34,15 @@ class RootLink {
         }
         let linkURL = URL(fileURLWithPath: path).appendingPathComponent(kDocumentName)
         do {
-            try FileManager.default.moveItem(at: self.url, to: linkURL)
+            if FileManager.default.fileExists(atPath: self.url.path) {
+                try FileManager.default.moveItem(at: self.url, to: linkURL)
+            } else {
+                try FileManager.default.createDirectory(at: linkURL, withIntermediateDirectories: true)
+            }
             self.url = linkURL
             UserDefaults.standard.set(path, forKey: kUserDefaultDocumentKey)
-            UserDefaults.standard.synchronize()
+            TotalModel.default.isForceUpdate = true
+            BarManager.default.refresh(immediate: true)
             finish(nil)
         } catch {
             finish(error.localizedDescription)

@@ -68,7 +68,7 @@ extension PreferencesViewController {
         alert.addButton(withTitle: "Done")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
-        alert.beginSheetModal(for: self.view.window!) { (response) in
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
             if response == NSApplication.ModalResponse.alertFirstButtonReturn {
                 RootLink.update(with: path, finish: { (errorStr) in
                     if let error = errorStr {
@@ -79,6 +79,11 @@ extension PreferencesViewController {
                 })
             }
         }
+        if let window = self.view.window {
+            alert.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+            handleResponse(alert.runModal())
+        }
     }
     
     func changePathErrorAlert(error: String) {
@@ -88,7 +93,11 @@ extension PreferencesViewController {
         alert.alertStyle = .critical
         alert.addButton(withTitle: "Done")
         NSApp.activate(ignoringOtherApps: true)
-        alert.beginSheetModal(for: self.view.window!, completionHandler: nil)
+        if let window = self.view.window {
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        } else {
+            alert.runModal()
+        }
     }
 }
 
@@ -209,14 +218,17 @@ struct PreferencesSwiftUIView: View {
         panel.begin { response in
             if response == .OK, let url = panel.url {
                 RootLink.update(with: url.path) { errorStr in
-                    if let error = errorStr {
-                        let alert = NSAlert()
-                        alert.messageText = "Change data path failed!"
-                        alert.informativeText = error
-                        alert.alertStyle = .critical
-                        alert.runModal()
-                    } else {
-                        self.currentPath = RootLink.url.path
+                    DispatchQueue.main.async {
+                        if let error = errorStr {
+                            let alert = NSAlert()
+                            alert.messageText = "Change data path failed!"
+                            alert.informativeText = error
+                            alert.alertStyle = .critical
+                            NSApp.activate(ignoringOtherApps: true)
+                            alert.runModal()
+                        } else {
+                            self.currentPath = RootLink.url.path
+                        }
                     }
                 }
             }

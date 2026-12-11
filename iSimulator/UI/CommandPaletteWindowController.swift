@@ -85,7 +85,12 @@ class CommandPaletteWindowController: NSWindowController {
   }
 
   func show() {
-    guard let window = self.window, let screen = NSScreen.main else { return }
+    let mouseLocation = NSEvent.mouseLocation
+    let targetScreen =
+      NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
+      ?? NSScreen.main
+      ?? NSScreen.screens.first
+    guard let window = self.window, let screen = targetScreen else { return }
     let screenFrame = screen.visibleFrame
     let windowSize = window.frame.size
     let origin = CGPoint(
@@ -101,23 +106,30 @@ class CommandPaletteWindowController: NSWindowController {
     if localEventMonitor == nil {
       localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
         [weak self] event in
+        guard let self = self,
+          let paletteWindow = self.window,
+          paletteWindow.isKeyWindow,
+          event.window === paletteWindow
+        else {
+          return event
+        }
         switch event.keyCode {
         case 53:  // ESC
-          self?.close()
+          self.close()
           return nil
         case 126:  // Up Arrow
           if #available(macOS 11.0, *) {
-            self?.viewModel?.moveSelectionUp()
+            self.viewModel?.moveSelectionUp()
           }
           return nil
         case 125:  // Down Arrow
           if #available(macOS 11.0, *) {
-            self?.viewModel?.moveSelectionDown()
+            self.viewModel?.moveSelectionDown()
           }
           return nil
         case 36, 76:  // Return / Keypad Enter
           if #available(macOS 11.0, *) {
-            self?.viewModel?.executeSelected()
+            self.viewModel?.executeSelected()
           }
           return nil
         default:

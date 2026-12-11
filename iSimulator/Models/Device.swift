@@ -25,7 +25,20 @@ class Device: Decodable {
     var pairUDID: String?
     var dataPathSize: UInt64 = 0
     var logPath: String?
-    private var cachedTotalSize: UInt64?
+    private let sizeLock = NSLock()
+    private var _cachedTotalSize: UInt64?
+    private var cachedTotalSize: UInt64? {
+        get {
+            sizeLock.lock()
+            defer { sizeLock.unlock() }
+            return _cachedTotalSize
+        }
+        set {
+            sizeLock.lock()
+            _cachedTotalSize = newValue
+            sizeLock.unlock()
+        }
+    }
     weak var runtime: Runtime!
     /// 用于监控Device被抹掉的改变
     var deviceURL: URL {
@@ -112,7 +125,7 @@ extension Device {
         if dataPathSize > 0 {
             return dataPathSize
         }
-        return directorySize(at: dataURL)
+        return FileManager.default.directorySize(at: dataURL)
     }
 
     /// Total size of the simulator on Mac (device directory + logs) in bytes.
@@ -120,8 +133,9 @@ extension Device {
         if let cached = cachedTotalSize {
             return cached
         }
-        let nonDataSize = directorySize(at: deviceURL, excluding: "data")
-        let logsSize = logURL.map { directorySize(at: $0) } ?? 0
+        let fm = FileManager.default
+        let nonDataSize = fm.directorySize(at: deviceURL, excluding: "data")
+        let logsSize = logURL.map { fm.directorySize(at: $0) } ?? 0
         let total = dataSize + nonDataSize + logsSize
         cachedTotalSize = total
         return total
@@ -129,6 +143,13 @@ extension Device {
 
     var formattedDataSize: String {
         return ByteCountFormatter.string(fromByteCount: Int64(dataSize), countStyle: .file)
+    }
+
+    var fastFormattedDataSize: String {
+        if dataPathSize > 0 {
+            return ByteCountFormatter.string(fromByteCount: Int64(dataPathSize), countStyle: .file)
+        }
+        return "---"
     }
 
     var formattedTotalSize: String {
@@ -144,50 +165,32 @@ extension Device {
         }
         return "---"
     }
-
-    private func directorySize(at url: URL, excluding excludedSubdir: String? = nil) -> UInt64 {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: url.path) else { return 0 }
-        let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]
-        guard let enumerator = fm.enumerator(
-            at: url,
-            includingPropertiesForKeys: Array(resourceKeys),
-            options: [],
-            errorHandler: { _, _ in true }
-        ) else {
-            return 0
-        }
-        var total: UInt64 = 0
-        for case let fileURL as URL in enumerator {
-            if let excludedSubdir = excludedSubdir,
-               fileURL.lastPathComponent == excludedSubdir,
-               fileURL.deletingLastPathComponent().standardizedFileURL == url.standardizedFileURL {
-                enumerator.skipDescendants()
-                continue
-            }
-            guard let values = try? fileURL.resourceValues(forKeys: resourceKeys),
-                  values.isRegularFile == true else {
-                continue
-            }
-            if let allocated = values.totalFileAllocatedSize {
-                total += UInt64(allocated)
-            } else if let fileSize = values.fileSize {
-                total += UInt64(fileSize)
-            }
-        }
-        return total
-    }
 }
 
 // MARK: - device Action
 extension Device {
+    static func simctlError(_ result: (status: Int32, outStr: String, err: String), fallback: String) -> NSError {
+        let message = result.err.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NSError(
+            domain: "iSimulator.Device",
+            code: Int(result.status),
+            userInfo: [NSLocalizedDescriptionKey: message.isEmpty ? fallback : message]
+        )
+    }
+
     func boot() throws {
-        shell("/usr/bin/xcrun", arguments: "simctl", "boot", self.udid)
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "boot", self.udid)
+        if result.status != 0 && !result.err.contains("Unable to boot device in current state: Booted") {
+            throw Device.simctlError(result, fallback: "Failed to boot simulator")
+        }
         shell("/usr/bin/open", arguments: "-a", "simulator")
     }
     
     func shutdown() throws {
-        shell("/usr/bin/xcrun", arguments: "simctl", "shutdown", self.udid)
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "shutdown", self.udid)
+        if result.status != 0 && !result.err.contains("Unable to shutdown device in current state: Shutdown") {
+            throw Device.simctlError(result, fallback: "Failed to shutdown simulator")
+        }
     }
     
     func erase() throws {
@@ -201,41 +204,51 @@ extension Device {
             result = shellResult("/usr/bin/xcrun", arguments: "simctl", "erase", self.udid)
         }
         if result.status != 0 {
-            let message = result.err.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw NSError(
-                domain: "iSimulator.Device",
-                code: Int(result.status),
-                userInfo: [NSLocalizedDescriptionKey: message.isEmpty ? "Failed to erase simulator" : message]
-            )
+            throw Device.simctlError(result, fallback: "Failed to erase simulator")
         }
     }
     
     func delete() throws {
-        shell("/usr/bin/xcrun", arguments: "simctl", "delete", self.udid)
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "delete", self.udid)
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to delete simulator")
+        }
     }
     
-    func installApp(_ app: Application) {
+    func installApp(_ app: Application) throws {
         if self.state == .shutdown {
-            try? self.boot()
+            try self.boot()
         }
-        shell("/usr/bin/xcrun", arguments: "simctl", "terminate", self.udid, app.bundleID)
-        shell("/usr/bin/xcrun", arguments: "simctl", "install", self.udid, app.appUrl.path)
+        _ = shellResult("/usr/bin/xcrun", arguments: "simctl", "terminate", self.udid, app.bundleID)
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "install", self.udid, app.appUrl.path)
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to install \(app.bundleDisplayName)")
+        }
     }
     
-    func launch(appBundleId: String) {
+    func launch(appBundleId: String) throws {
         if self.state == .shutdown {
-            try? self.boot()
+            try self.boot()
         }
-        shell("/usr/bin/xcrun", arguments: "simctl", "launch", self.udid, appBundleId)
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "launch", self.udid, appBundleId)
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to launch app")
+        }
     }
     
-    func unpair() {
-        if let udid = self.pairUDID{
-            shell("/usr/bin/xcrun", arguments: "simctl", "unpair", udid)
+    func unpair() throws {
+        if let udid = self.pairUDID {
+            let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "unpair", udid)
+            if result.status != 0 {
+                throw Device.simctlError(result, fallback: "Failed to unpair watch")
+            }
         }
     }
-    func pair(to device: Device) {
-        shell("/usr/bin/xcrun", arguments: "simctl", "pair", self.udid, device.udid)
+    func pair(to device: Device) throws {
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "pair", self.udid, device.udid)
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to pair watch")
+        }
     }
     
     enum Appearance: String {
@@ -243,12 +256,15 @@ extension Device {
         case dark
     }
 
-    func setAppearance(_ appearance: Appearance) {
-        shell("/usr/bin/xcrun", arguments: "simctl", "ui", self.udid, "appearance", appearance.rawValue)
+    func setAppearance(_ appearance: Appearance) throws {
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "ui", self.udid, "appearance", appearance.rawValue)
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to set appearance")
+        }
     }
 
-    func overrideStatusBar() {
-        shell("/usr/bin/xcrun", arguments: "simctl", "status_bar", self.udid, "override",
+    func overrideStatusBar() throws {
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "status_bar", self.udid, "override",
               "--time", "9:41",
               "--dataNetwork", "wifi",
               "--wifiMode", "active",
@@ -257,17 +273,26 @@ extension Device {
               "--cellularBars", "4",
               "--batteryState", "charged",
               "--batteryLevel", "100")
-    }
-
-    func clearStatusBar() {
-        shell("/usr/bin/xcrun", arguments: "simctl", "status_bar", self.udid, "clear")
-    }
-
-    func openURL(_ urlString: String) {
-        if self.state == .shutdown {
-            try? self.boot()
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to override status bar")
         }
-        shell("/usr/bin/xcrun", arguments: "simctl", "openurl", self.udid, urlString)
+    }
+
+    func clearStatusBar() throws {
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "status_bar", self.udid, "clear")
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to clear status bar")
+        }
+    }
+
+    func openURL(_ urlString: String) throws {
+        if self.state == .shutdown {
+            try self.boot()
+        }
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "openurl", self.udid, urlString)
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to open URL")
+        }
     }
 }
 
