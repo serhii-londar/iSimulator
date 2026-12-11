@@ -161,6 +161,33 @@ private func createDeviceActionItems(_ device: Device) -> [NSMenuItem] {
   resetKeychainItem.representedObject = resetKeychainAction
   certificatesSubmenu.addItem(resetKeychainItem)
 
+  certificatesSubmenu.addItem(NSMenuItem.separator())
+
+  let installedHeader = NSMenuItem(
+    title: "Installed Root Certificates", action: nil, keyEquivalent: "")
+  installedHeader.isEnabled = false
+  certificatesSubmenu.addItem(installedHeader)
+
+  let installedCerts = device.installedRootCertificates()
+  if installedCerts.isEmpty {
+    let emptyItem = NSMenuItem(title: "None", action: nil, keyEquivalent: "")
+    emptyItem.isEnabled = false
+    emptyItem.indentationLevel = 1
+    certificatesSubmenu.addItem(emptyItem)
+  } else {
+    for cert in installedCerts {
+      let detailAction = DeviceCertificateDetailAction(device: device, certificate: cert)
+      let certItem = NSMenuItem(
+        title: detailAction.title, action: #selector(DeviceCertificateDetailAction.perform),
+        keyEquivalent: "")
+      certItem.indentationLevel = 1
+      certItem.target = detailAction as AnyObject
+      certItem.representedObject = detailAction
+      certItem.image = detailAction.icon
+      certificatesSubmenu.addItem(certItem)
+    }
+  }
+
   certificatesItem.submenu = certificatesSubmenu
   items.insert(certificatesItem, at: 2)
 
@@ -887,6 +914,51 @@ class DeviceResetKeychainAction: DeviceActionable {
             message: error.localizedDescription, iconName: "exclamationmark.triangle.fill")
         }
       }
+    }
+  }
+}
+
+class DeviceCertificateDetailAction {
+  let device: Device
+  let certificate: Device.InstalledCertificate
+  let title: String
+  var icon: NSImage?
+
+  init(device: Device, certificate: Device.InstalledCertificate) {
+    self.device = device
+    self.certificate = certificate
+    let isExpired = certificate.notAfter.map { $0 < Date() } ?? false
+    self.title = isExpired ? "\(certificate.commonName) (Expired)" : certificate.commonName
+    if #available(macOS 11.0, *) {
+      self.icon = NSImage(
+        systemSymbolName: isExpired ? "exclamationmark.shield" : "checkmark.seal",
+        accessibilityDescription: nil)
+    }
+  }
+
+  @objc func perform() {
+    let alert = NSAlert()
+    alert.messageText = certificate.commonName
+
+    var details = ["Simulator: \(device.name)"]
+    if let notAfter = certificate.notAfter {
+      let formatter = DateFormatter()
+      formatter.dateStyle = .medium
+      formatter.timeStyle = .short
+      let status = notAfter < Date() ? " (Expired)" : ""
+      details.append("Expires: \(formatter.string(from: notAfter))\(status)")
+    }
+    details.append("SHA-256: \(certificate.sha256Hex)")
+    alert.informativeText = details.joined(separator: "\n")
+
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Copy SHA-256")
+    NSApp.activate(ignoringOtherApps: true)
+    if alert.runModal() == .alertSecondButtonReturn {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(certificate.sha256Hex, forType: .string)
+      ToastManager.shared.showToast(
+        message: "Copied SHA-256 for \(certificate.commonName)", iconName: "doc.on.doc.fill")
     }
   }
 }

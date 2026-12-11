@@ -7,6 +7,8 @@
 //
 
 import Foundation
+import Security
+import SQLite3
 
 class Device: Decodable {
     enum State: String, Decodable {
@@ -328,6 +330,65 @@ extension Device {
         if result.status != 0 {
             throw Device.simctlError(result, fallback: "Failed to reset keychain")
         }
+    }
+
+    struct InstalledCertificate {
+        let sha256Hex: String
+        let commonName: String
+        let notAfter: Date?
+    }
+
+    var trustStoreURL: URL {
+        return dataURL.appendingPathComponent("private/var/protected/trustd/private/TrustStore.sqlite3")
+    }
+
+    func installedRootCertificates() -> [InstalledCertificate] {
+        let dbPath = trustStoreURL.path
+        guard FileManager.default.fileExists(atPath: dbPath) else {
+            return []
+        }
+
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db = db else {
+            return []
+        }
+        defer { sqlite3_close(db) }
+
+        var stmt: OpaquePointer?
+        let query = "SELECT hex(sha256), data FROM tsettings"
+        guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else {
+            return []
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var certificates: [InstalledCertificate] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let sha256Hex: String
+            if let cString = sqlite3_column_text(stmt, 0) {
+                sha256Hex = String(cString: cString)
+            } else {
+                sha256Hex = ""
+            }
+
+            guard let bytes = sqlite3_column_blob(stmt, 1) else { continue }
+            let byteCount = Int(sqlite3_column_bytes(stmt, 1))
+            guard byteCount > 0 else { continue }
+
+            let data = Data(bytes: bytes, count: byteCount)
+            guard let secCert = SecCertificateCreateWithData(nil, data as CFData) else { continue }
+
+            let summary = (SecCertificateCopySubjectSummary(secCert) as String?) ?? String(sha256Hex.prefix(16))
+            var notAfter: Date?
+            if let values = SecCertificateCopyValues(secCert, [kSecOIDX509V1ValidityNotAfter] as CFArray, nil) as? [CFString: Any],
+               let entry = values[kSecOIDX509V1ValidityNotAfter] as? [CFString: Any],
+               let rawTime = entry[kSecPropertyKeyValue] as? NSNumber {
+                notAfter = Date(timeIntervalSinceReferenceDate: rawTime.doubleValue)
+            }
+
+            certificates.append(InstalledCertificate(sha256Hex: sha256Hex, commonName: summary, notAfter: notAfter))
+        }
+
+        return certificates.sorted { $0.commonName.localizedCaseInsensitiveCompare($1.commonName) == .orderedAscending }
     }
 }
 
