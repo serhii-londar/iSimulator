@@ -28,6 +28,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         self.barManager = BarManager.default
+        UpdateManager.shared.startAutomaticChecks()
     }
 
 }

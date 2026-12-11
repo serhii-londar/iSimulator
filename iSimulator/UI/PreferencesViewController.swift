@@ -94,8 +94,7 @@ extension PreferencesViewController {
 
 extension PreferencesViewController {
     @IBAction func checkForUpdate(_ sender: Any) {
-        let url = "https://github.com/wigl/iSimulator/releases"
-        NSWorkspace.shared.open(URL(string: url)!)
+        UpdateManager.shared.checkForUpdates(manual: true)
     }
 }
 
@@ -103,6 +102,7 @@ extension PreferencesViewController {
 @available(macOS 10.15, *)
 struct PreferencesSwiftUIView: View {
     @State private var currentPath: String = RootLink.url.path
+    @State private var autoUpdateEnabled: Bool = UpdateManager.shared.isAutoUpdateEnabled
     
     var body: some View {
         TabView {
@@ -123,6 +123,16 @@ struct PreferencesSwiftUIView: View {
                 Button("Change Location...") {
                     selectNewPath()
                 }
+
+                Divider()
+
+                Toggle("Automatically check for updates", isOn: Binding(
+                    get: { autoUpdateEnabled },
+                    set: { newValue in
+                        autoUpdateEnabled = newValue
+                        UpdateManager.shared.isAutoUpdateEnabled = newValue
+                    }
+                ))
                 
                 Spacer()
             }
@@ -177,9 +187,7 @@ struct PreferencesSwiftUIView: View {
                     .multilineTextAlignment(.center)
                 
                 Button("Check for Updates...") {
-                    if let url = URL(string: "https://github.com/wigl/iSimulator/releases") {
-                        NSWorkspace.shared.open(url)
-                    }
+                    UpdateManager.shared.checkForUpdates(manual: true)
                 }
                 .padding(.top, 8)
                 

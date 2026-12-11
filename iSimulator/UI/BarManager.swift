@@ -197,6 +197,10 @@ class BarManager {
       title: "Preferences...", action: #selector(preference(_:)), keyEquivalent: ",")
     preMenu.target = self
     items.append(preMenu)
+    let updateMenu = NSMenuItem(
+      title: "Check for Updates...", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+    updateMenu.target = self
+    items.append(updateMenu)
     let cleanUnavailableMenu = NSMenuItem(
       title: "Delete Unavailable Simulators...", action: #selector(deleteUnavailableSimulators(_:)),
       keyEquivalent: "")
@@ -243,6 +247,10 @@ class BarManager {
 
   @objc private func quitApp(_ sender: Any) {
     NSApp.terminate(nil)
+  }
+
+  @objc private func checkForUpdates(_ sender: Any) {
+    UpdateManager.shared.checkForUpdates(manual: true)
   }
 
   private var preferenceWindowController: NSWindowController?

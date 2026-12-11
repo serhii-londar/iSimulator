@@ -35,6 +35,7 @@
 		88FA00012C63000000000006 /* CommandPaletteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88FA00012C63000000000005 /* CommandPaletteView.swift */; };
 		88FA00012C63000000000008 /* CommandPaletteWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88FA00012C63000000000007 /* CommandPaletteWindowController.swift */; };
 		88FA00012C6300000000000A /* PlistInspectorWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88FA00012C63000000000009 /* PlistInspectorWindowController.swift */; };
+		88FA00012C6300000000000C /* UpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88FA00012C6300000000000B /* UpdateManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -68,6 +69,7 @@
 		88FA00012C63000000000005 /* CommandPaletteView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CommandPaletteView.swift; sourceTree = "<group>"; };
 		88FA00012C63000000000007 /* CommandPaletteWindowController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CommandPaletteWindowController.swift; sourceTree = "<group>"; };
 		88FA00012C63000000000009 /* PlistInspectorWindowController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PlistInspectorWindowController.swift; sourceTree = "<group>"; };
+		88FA00012C6300000000000B /* UpdateManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = UpdateManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -96,6 +98,7 @@
 			isa = PBXGroup;
 			children = (
 				88FA00012C63000000000001 /* FavoritesManager.swift */,
+				88FA00012C6300000000000B /* UpdateManager.swift */,
 				29157C5F1F4D6BFE0069BDB6 /* TotalModel.swift */,
 				29157C5B1F4D66110069BDB6 /* Runtime.swift */,
 				29157C591F4D65D70069BDB6 /* DeviceType.swift */,
@@ -258,6 +261,7 @@
 				88FA00012C63000000000006 /* CommandPaletteView.swift in Sources */,
 				88FA00012C63000000000008 /* CommandPaletteWindowController.swift in Sources */,
 				88FA00012C6300000000000A /* PlistInspectorWindowController.swift in Sources */,
+				88FA00012C6300000000000C /* UpdateManager.swift in Sources */,
 				292EADB61F458F5C009FC1ED /* BarManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
