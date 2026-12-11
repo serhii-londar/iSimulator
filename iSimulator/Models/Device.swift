@@ -178,12 +178,14 @@ extension Device {
         )
     }
 
-    func boot() throws {
+    func boot(openApp: Bool = true) throws {
         let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "boot", self.udid)
         if result.status != 0 && !result.err.contains("Unable to boot device in current state: Booted") {
             throw Device.simctlError(result, fallback: "Failed to boot simulator")
         }
-        shell("/usr/bin/open", arguments: "-a", "simulator")
+        if openApp {
+            shell("/usr/bin/open", arguments: "-a", "simulator")
+        }
     }
     
     func shutdown() throws {
@@ -292,6 +294,39 @@ extension Device {
         let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "openurl", self.udid, urlString)
         if result.status != 0 {
             throw Device.simctlError(result, fallback: "Failed to open URL")
+        }
+    }
+
+    func installCertificate(at url: URL, isRoot: Bool) throws {
+        try installCertificates(at: [url], isRoot: isRoot, headless: false)
+    }
+
+    func installCertificates(at urls: [URL], isRoot: Bool, headless: Bool = false) throws {
+        let wasShutdown = self.state == .shutdown
+        if wasShutdown {
+            try self.boot(openApp: !headless)
+        }
+        defer {
+            if headless && wasShutdown {
+                try? self.shutdown()
+            }
+        }
+        let subcommand = isRoot ? "add-root-cert" : "add-cert"
+        for url in urls {
+            let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "keychain", self.udid, subcommand, url.path)
+            if result.status != 0 {
+                throw Device.simctlError(result, fallback: "Failed to install certificate")
+            }
+        }
+    }
+
+    func resetKeychain() throws {
+        if self.state == .shutdown {
+            try self.boot()
+        }
+        let result = shellResult("/usr/bin/xcrun", arguments: "simctl", "keychain", self.udid, "reset")
+        if result.status != 0 {
+            throw Device.simctlError(result, fallback: "Failed to reset keychain")
         }
     }
 }

@@ -7,6 +7,7 @@
 //
 
 import Cocoa
+import UniformTypeIdentifiers
 
 class DeviceMenuItem: NSMenuItem, NSMenuDelegate {
   let device: Device
@@ -125,6 +126,43 @@ private func createDeviceActionItems(_ device: Device) -> [NSMenuItem] {
   openUrlItem.target = openUrlAction as AnyObject
   openUrlItem.representedObject = openUrlAction
   items.insert(openUrlItem, at: 1)
+
+  let certificatesItem = NSMenuItem(title: "Certificates", action: nil, keyEquivalent: "")
+  certificatesItem.indentationLevel = 1
+  if #available(macOS 11.0, *) {
+    certificatesItem.image = NSImage(
+      systemSymbolName: "checkmark.shield", accessibilityDescription: nil)
+  }
+  let certificatesSubmenu = NSMenu()
+
+  let addRootCertAction = DeviceCertificateAction(device: device, isRoot: true)
+  let addRootCertItem = NSMenuItem(
+    title: addRootCertAction.title, action: #selector(DeviceCertificateAction.perform),
+    keyEquivalent: "")
+  addRootCertItem.target = addRootCertAction as AnyObject
+  addRootCertItem.representedObject = addRootCertAction
+  certificatesSubmenu.addItem(addRootCertItem)
+
+  let addCertAction = DeviceCertificateAction(device: device, isRoot: false)
+  let addCertItem = NSMenuItem(
+    title: addCertAction.title, action: #selector(DeviceCertificateAction.perform),
+    keyEquivalent: "")
+  addCertItem.target = addCertAction as AnyObject
+  addCertItem.representedObject = addCertAction
+  certificatesSubmenu.addItem(addCertItem)
+
+  certificatesSubmenu.addItem(NSMenuItem.separator())
+
+  let resetKeychainAction = DeviceResetKeychainAction(device)
+  let resetKeychainItem = NSMenuItem(
+    title: resetKeychainAction.title, action: #selector(DeviceResetKeychainAction.perform),
+    keyEquivalent: "")
+  resetKeychainItem.target = resetKeychainAction as AnyObject
+  resetKeychainItem.representedObject = resetKeychainAction
+  certificatesSubmenu.addItem(resetKeychainItem)
+
+  certificatesItem.submenu = certificatesSubmenu
+  items.insert(certificatesItem, at: 2)
 
   if device.state == .booted {
     let appearanceItem = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
@@ -666,6 +704,188 @@ class DeviceScreenshotAction: DeviceActionable {
       } else {
         ToastManager.shared.showToast(
           message: "Failed to capture screenshot", iconName: "exclamationmark.triangle.fill")
+      }
+    }
+  }
+}
+
+class DeviceCertificateAction: DeviceActionable {
+  let device: Device
+  let isRoot: Bool
+  let title: String
+  var isAvailable: Bool = true
+  var icon: NSImage?
+
+  required init(_ device: Device) {
+    self.device = device
+    self.isRoot = true
+    self.title = "Install Root Certificate..."
+  }
+
+  init(device: Device, isRoot: Bool) {
+    self.device = device
+    self.isRoot = isRoot
+    self.title = isRoot ? "Install Root Certificate..." : "Install Certificate..."
+    if #available(macOS 11.0, *) {
+      self.icon = NSImage(
+        systemSymbolName: isRoot ? "checkmark.shield" : "doc.badge.plus",
+        accessibilityDescription: nil)
+    }
+  }
+
+  @objc func perform() {
+    DeviceCertificateAction.presentOpenPanelAndInstall(on: device, isRoot: isRoot)
+  }
+
+  private static func selectCertificateURLs(title: String, message: String) -> [URL]? {
+    let panel = NSOpenPanel()
+    panel.title = title
+    panel.message = message
+    panel.prompt = "Install"
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = true
+
+    if #available(macOS 11.0, *) {
+      var types: [UTType] = [.x509Certificate]
+      for ext in ["cer", "crt", "pem", "der"] {
+        if let utType = UTType(filenameExtension: ext) {
+          types.append(utType)
+        }
+      }
+      panel.allowedContentTypes = types
+    } else {
+      panel.allowedFileTypes = ["cer", "crt", "pem", "der"]
+    }
+
+    NSApp.activate(ignoringOtherApps: true)
+    guard panel.runModal() == .OK, !panel.urls.isEmpty else { return nil }
+    return panel.urls
+  }
+
+  static func presentOpenPanelAndInstall(on device: Device, isRoot: Bool) {
+    DispatchQueue.main.async {
+      let title = isRoot ? "Install Root Certificate" : "Install Certificate"
+      let message =
+        isRoot
+        ? "Select trusted root certificate file(s) to install on '\(device.name)'"
+        : "Select certificate file(s) to add to '\(device.name)' keychain"
+      guard let selectedURLs = selectCertificateURLs(title: title, message: message) else {
+        return
+      }
+
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          try device.installCertificates(at: selectedURLs, isRoot: isRoot)
+          let label =
+            selectedURLs.count == 1
+            ? selectedURLs[0].lastPathComponent
+            : "\(selectedURLs.count) certificates"
+          ToastManager.shared.showToast(
+            message: "\(device.name): Installed \(label)",
+            iconName: "checkmark.shield.fill")
+        } catch {
+          ToastManager.shared.showToast(
+            message: error.localizedDescription,
+            iconName: "exclamationmark.triangle.fill")
+        }
+      }
+    }
+  }
+
+  static func presentOpenPanelAndInstallAll(isRoot: Bool) {
+    DispatchQueue.main.async {
+      let title =
+        isRoot
+        ? "Install Root Certificate on All Simulators"
+        : "Install Certificate on All Simulators"
+      let message =
+        isRoot
+        ? "Select trusted root certificate file(s) to install on all available simulators"
+        : "Select certificate file(s) to add to all available simulators' keychains"
+      guard let selectedURLs = selectCertificateURLs(title: title, message: message) else {
+        return
+      }
+
+      DispatchQueue.global(qos: .userInitiated).async {
+        TotalModel.default.update()
+        let devices = TotalModel.default.runtimes.flatMap { $0.devices }
+        guard !devices.isEmpty else {
+          ToastManager.shared.showToast(
+            message: "No simulators found", iconName: "exclamationmark.triangle.fill")
+          return
+        }
+
+        let certLabel =
+          selectedURLs.count == 1
+          ? selectedURLs[0].lastPathComponent
+          : "\(selectedURLs.count) certificates"
+        ToastManager.shared.showToast(
+          message: "Installing \(certLabel) on \(devices.count) simulators...",
+          iconName: "checkmark.shield")
+
+        var successCount = 0
+        var lastError: Error?
+        for device in devices {
+          do {
+            try device.installCertificates(at: selectedURLs, isRoot: isRoot, headless: true)
+            successCount += 1
+          } catch {
+            lastError = error
+          }
+        }
+
+        if successCount == devices.count {
+          ToastManager.shared.showToast(
+            message: "Installed \(certLabel) on all \(devices.count) simulators",
+            iconName: "checkmark.shield.fill")
+        } else if successCount > 0 {
+          ToastManager.shared.showToast(
+            message: "Installed \(certLabel) on \(successCount)/\(devices.count) simulators",
+            iconName: "exclamationmark.triangle.fill")
+        } else {
+          ToastManager.shared.showToast(
+            message: lastError?.localizedDescription ?? "Failed to install certificate",
+            iconName: "exclamationmark.triangle.fill")
+        }
+      }
+    }
+  }
+}
+
+class DeviceResetKeychainAction: DeviceActionable {
+  let device: Device
+  let title: String = "Reset Keychain..."
+  var isAvailable: Bool = true
+  var icon: NSImage?
+
+  required init(_ device: Device) {
+    self.device = device
+    if #available(macOS 11.0, *) {
+      self.icon = NSImage(systemSymbolName: "key.slash", accessibilityDescription: nil)
+    }
+  }
+
+  @objc func perform() {
+    let alert = NSAlert()
+    alert.messageText = "Reset Keychain on '\(device.name)'?"
+    alert.informativeText =
+      "This will remove all installed certificates and keychain items on this simulator."
+    alert.alertStyle = .warning
+    alert.addButton(withTitle: "Reset")
+    alert.addButton(withTitle: "Cancel")
+    NSApp.activate(ignoringOtherApps: true)
+    if alert.runModal() == .alertFirstButtonReturn {
+      let targetDevice = device
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          try targetDevice.resetKeychain()
+          ToastManager.shared.showToast(
+            message: "\(targetDevice.name): Keychain reset", iconName: "key.fill")
+        } catch {
+          ToastManager.shared.showToast(
+            message: error.localizedDescription, iconName: "exclamationmark.triangle.fill")
+        }
       }
     }
   }

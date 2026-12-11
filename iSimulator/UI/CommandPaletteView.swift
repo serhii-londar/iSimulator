@@ -117,6 +117,20 @@ class CommandPaletteViewModel: ObservableObject {
               }
             ))
 
+          if isBooted {
+            result.append(
+              CommandPaletteItem(
+                title: "Install Root Certificate...",
+                subtitle: "Add trusted root certificate • \(device.name) (\(runtime.name))",
+                iconName: "checkmark.shield",
+                category: "Action",
+                isBooted: true,
+                action: {
+                  DeviceCertificateAction.presentOpenPanelAndInstall(on: device, isRoot: true)
+                }
+              ))
+          }
+
           // Device Applications
           device.applications.forEach { app in
             result.append(
@@ -143,6 +157,30 @@ class CommandPaletteViewModel: ObservableObject {
           }
         }
       }
+
+      result.append(
+        CommandPaletteItem(
+          title: "Install Root Certificate on All Simulators...",
+          subtitle: "Add a trusted root certificate to every available simulator",
+          iconName: "checkmark.shield",
+          category: "Action",
+          isBooted: nil,
+          action: {
+            DeviceCertificateAction.presentOpenPanelAndInstallAll(isRoot: true)
+          }
+        ))
+
+      result.append(
+        CommandPaletteItem(
+          title: "Install Certificate on All Simulators...",
+          subtitle: "Add a certificate to every available simulator's keychain",
+          iconName: "doc.badge.plus",
+          category: "Action",
+          isBooted: nil,
+          action: {
+            DeviceCertificateAction.presentOpenPanelAndInstallAll(isRoot: false)
+          }
+        ))
 
       result.append(
         CommandPaletteItem(

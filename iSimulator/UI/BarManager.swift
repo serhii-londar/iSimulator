@@ -215,6 +215,26 @@ class BarManager {
       keyEquivalent: "")
     cleanUnavailableMenu.target = self
     items.append(cleanUnavailableMenu)
+
+    let globalCertMenu = NSMenuItem(
+      title: "Install Certificate (All Simulators)", action: nil, keyEquivalent: "")
+    if #available(macOS 11.0, *) {
+      globalCertMenu.image = NSImage(
+        systemSymbolName: "checkmark.shield", accessibilityDescription: nil)
+    }
+    let globalCertSubmenu = NSMenu()
+    let installAllRootItem = NSMenuItem(
+      title: "Install Root Certificate...",
+      action: #selector(installGlobalRootCertificate(_:)), keyEquivalent: "")
+    installAllRootItem.target = self
+    globalCertSubmenu.addItem(installAllRootItem)
+    let installAllCertItem = NSMenuItem(
+      title: "Install Certificate...",
+      action: #selector(installGlobalCertificate(_:)), keyEquivalent: "")
+    installAllCertItem.target = self
+    globalCertSubmenu.addItem(installAllCertItem)
+    globalCertMenu.submenu = globalCertSubmenu
+    items.append(globalCertMenu)
     let refreshMenu = NSMenuItem(
       title: "Refresh", action: #selector(refresh(_:)), keyEquivalent: "r")
     refreshMenu.target = self
@@ -227,6 +247,14 @@ class BarManager {
 
   @objc private func openCommandPalette(_ sender: Any) {
     CommandPaletteWindowController.shared.show()
+  }
+
+  @objc private func installGlobalRootCertificate(_ sender: Any) {
+    DeviceCertificateAction.presentOpenPanelAndInstallAll(isRoot: true)
+  }
+
+  @objc private func installGlobalCertificate(_ sender: Any) {
+    DeviceCertificateAction.presentOpenPanelAndInstallAll(isRoot: false)
   }
 
   @objc private func refresh(_ sender: Any) {
