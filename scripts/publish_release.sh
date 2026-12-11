@@ -30,12 +30,15 @@ show_help() {
     cat << EOF
 Usage: $(basename "$0") [version] [options]
 
-Builds iSimulator macOS app in Release mode, packages it into a zip file,
-creates a Git tag, and publishes a new release on GitHub.
+Interactively selects or uses the provided version, updates the Xcode project
+version, commits and pushes the change, creates/pushes a Git tag, builds
+iSimulator macOS app in Release mode, packages it into a zip file, and
+publishes a new release on GitHub.
 
 Arguments:
   [version]             Optional. Target release version (e.g. 4.0.0 or v4.0.0).
-                        If omitted, version is automatically read from Xcode project (MARKETING_VERSION).
+                        If omitted, checks GitHub tags and suggests patch, minor,
+                        or major version increments.
 
 Options:
   --notes <text>          Release notes text
@@ -43,9 +46,11 @@ Options:
   --draft                 Save release as draft on GitHub
   --prerelease            Mark release as pre-release on GitHub
   --skip-tag              Skip git tag creation and pushing
+  --override-tag          Override existing local/remote git tag (and replace existing GitHub release)
+  --force-tag             Alias for --override-tag
   --sign-identity <name>  Developer ID Application signing identity (or set DEVELOPER_ID_APPLICATION)
   --notarize              Notarize and staple the app using xcrun notarytool
-  --dry-run               Build and package without creating Git tag or GitHub release
+  --dry-run               Build and package without committing, tagging, or creating GitHub release
   -h, --help              Show this help message
 
 Notarization Environment Variables:
@@ -76,6 +81,7 @@ RELEASE_NOTES_FILE=""
 IS_DRAFT=false
 IS_PRERELEASE=false
 SKIP_TAG=false
+OVERRIDE_TAG=false
 DRY_RUN=false
 SIGN_IDENTITY="${DEVELOPER_ID_APPLICATION:-}"
 NOTARIZE=false
@@ -103,6 +109,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --skip-tag)
             SKIP_TAG=true
+            shift
+            ;;
+        --override-tag|--force-tag)
+            OVERRIDE_TAG=true
             shift
             ;;
         --sign-identity)
@@ -133,14 +143,85 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PBXPROJ_PATH="$REPO_ROOT/iSimulator.xcodeproj/project.pbxproj"
+BUILD_DIR="$REPO_ROOT/build"
+
+cd "$REPO_ROOT"
+
+command -v git >/dev/null 2>&1 || error "git is required but not installed."
+
+get_latest_github_tag() {
+    local remote_tags=""
+    if remote_tags=$(git ls-remote --tags --refs origin 2>/dev/null | awk -F'/' '{print $NF}'); then
+        :
+    else
+        warn "Could not fetch tags from remote 'origin'. Falling back to local git tags."
+        remote_tags=$(git tag -l 2>/dev/null || true)
+    fi
+    echo "$remote_tags" | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1
+}
 
 if [[ -z "$VERSION" ]]; then
-    DETECTED_VERSION=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$REPO_ROOT/iSimulator.xcodeproj/project.pbxproj" 2>/dev/null | head -n 1 | tr -d ' ')
-    if [[ -n "$DETECTED_VERSION" ]]; then
-        VERSION="$DETECTED_VERSION"
-        info "Auto-detected version from Xcode project: $VERSION"
+    if [[ ! -t 0 ]]; then
+        error "Version argument omitted in non-interactive mode. Usage: ./scripts/publish_release.sh [version]"
+    fi
+
+    info "Checking GitHub tags on origin..."
+    LATEST_TAG_VERSION=$(get_latest_github_tag)
+    PROJECT_VERSION=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$PBXPROJ_PATH" 2>/dev/null | head -n 1 | tr -d ' ')
+
+    if [[ -n "$LATEST_TAG_VERSION" ]]; then
+        BASE_VERSION="$LATEST_TAG_VERSION"
+        info "Latest GitHub tag: v${LATEST_TAG_VERSION}${PROJECT_VERSION:+ (Xcode MARKETING_VERSION: $PROJECT_VERSION)}"
+    elif [[ -n "$PROJECT_VERSION" ]]; then
+        BASE_VERSION="$PROJECT_VERSION"
+        warn "No semver tags found on GitHub. Using Xcode MARKETING_VERSION: $PROJECT_VERSION"
     else
-        error "Version argument omitted and could not auto-detect MARKETING_VERSION from Xcode project. Usage: ./scripts/publish_release.sh [version]"
+        BASE_VERSION="0.0.0"
+        warn "No tags or MARKETING_VERSION found. Starting from 0.0.0."
+    fi
+
+    if [[ ! "$BASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        error "Cannot compute semver suggestions from base version '$BASE_VERSION'. Please pass version explicitly."
+    fi
+
+    IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VERSION"
+    PATCH_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+    MINOR_VERSION="${MAJOR}.$((MINOR + 1)).0"
+    MAJOR_VERSION="$((MAJOR + 1)).0.0"
+
+    echo ""
+    echo "Select next release version:"
+    echo "  1) Patch  (${PATCH_VERSION})"
+    echo "  2) Minor  (${MINOR_VERSION})"
+    echo "  3) Major  (${MAJOR_VERSION})"
+    echo "  4) Custom version"
+    read -r -p "Enter choice [1-4] or version (default: 1): " VERSION_CHOICE
+
+    case "${VERSION_CHOICE:-1}" in
+        1)
+            VERSION="$PATCH_VERSION"
+            ;;
+        2)
+            VERSION="$MINOR_VERSION"
+            ;;
+        3)
+            VERSION="$MAJOR_VERSION"
+            ;;
+        4)
+            read -r -p "Enter custom version (e.g. ${PATCH_VERSION}): " VERSION
+            ;;
+        *)
+            if [[ "$VERSION_CHOICE" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-.+].*)?$ ]]; then
+                VERSION="$VERSION_CHOICE"
+            else
+                error "Invalid selection: '$VERSION_CHOICE'"
+            fi
+            ;;
+    esac
+
+    if [[ -z "$VERSION" ]]; then
+        error "No version provided."
     fi
 fi
 
@@ -153,20 +234,14 @@ else
     RAW_VERSION="$VERSION"
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-BUILD_DIR="$REPO_ROOT/build"
 ZIP_NAME="iSimulator.zip"
 VERSIONED_ZIP_NAME="iSimulator-${RAW_VERSION}.zip"
-
-cd "$REPO_ROOT"
 
 info "Preparing release for iSimulator ${TAG_NAME}..."
 
 # Check prerequisites
 info "Checking prerequisites..."
 command -v xcodebuild >/dev/null 2>&1 || error "xcodebuild tool is required but not installed."
-command -v git >/dev/null 2>&1 || error "git is required but not installed."
 command -v ditto >/dev/null 2>&1 || error "ditto tool is required but not installed."
 
 if [[ "$DRY_RUN" == false ]]; then
@@ -174,9 +249,64 @@ if [[ "$DRY_RUN" == false ]]; then
     if ! gh auth status >/dev/null 2>&1; then
         error "GitHub CLI is not authenticated. Run 'gh auth login' to authenticate."
     fi
+
+    # Step 1: Update project version, commit, push, and tag before building
+    info "Updating Xcode MARKETING_VERSION to ${RAW_VERSION}..."
+    sed -i '' "s/MARKETING_VERSION = [^;]*;/MARKETING_VERSION = ${RAW_VERSION};/g" "$PBXPROJ_PATH"
+
+    if ! git diff --quiet -- "$PBXPROJ_PATH"; then
+        git add "$PBXPROJ_PATH"
+        git commit --only "$PBXPROJ_PATH" -m "Bump version to ${RAW_VERSION}"
+        success "Committed version update (${RAW_VERSION})."
+    else
+        info "Xcode project MARKETING_VERSION is already ${RAW_VERSION}."
+    fi
+
+    info "Pushing commit to remote origin..."
+    git push origin HEAD
+
+    if [[ "$SKIP_TAG" == false ]]; then
+        LOCAL_TAG_EXISTS=false
+        REMOTE_TAG_EXISTS=false
+
+        if git rev-parse -q --verify "refs/tags/$TAG_NAME" >/dev/null 2>&1; then
+            LOCAL_TAG_EXISTS=true
+        fi
+        if git ls-remote --tags --refs origin "refs/tags/$TAG_NAME" 2>/dev/null | grep -q "refs/tags/$TAG_NAME"; then
+            REMOTE_TAG_EXISTS=true
+        fi
+
+        if [[ "$LOCAL_TAG_EXISTS" == true || "$REMOTE_TAG_EXISTS" == true ]]; then
+            if [[ "$OVERRIDE_TAG" == false && -t 0 ]]; then
+                read -r -p "Git tag ${TAG_NAME} already exists. Override it? [y/N]: " OVERRIDE_CONFIRM
+                if [[ "$OVERRIDE_CONFIRM" =~ ^[Yy]$ ]]; then
+                    OVERRIDE_TAG=true
+                fi
+            fi
+
+            if [[ "$OVERRIDE_TAG" == true ]]; then
+                info "Overriding Git tag ${TAG_NAME}..."
+                git tag -fa "$TAG_NAME" -m "Release ${TAG_NAME}"
+                git push --force origin "refs/tags/$TAG_NAME"
+                success "Overrode and pushed Git tag ${TAG_NAME}."
+            else
+                warn "Git tag ${TAG_NAME} already exists and override was not selected. Keeping existing tag."
+                if [[ "$REMOTE_TAG_EXISTS" == false ]]; then
+                    info "Pushing local Git tag ${TAG_NAME} to remote origin..."
+                    git push origin "refs/tags/$TAG_NAME"
+                fi
+            fi
+        else
+            info "Creating Git tag ${TAG_NAME}..."
+            git tag -a "$TAG_NAME" -m "Release ${TAG_NAME}"
+            info "Pushing Git tag ${TAG_NAME} to remote origin..."
+            git push origin "refs/tags/$TAG_NAME"
+            success "Created and pushed Git tag ${TAG_NAME}."
+        fi
+    fi
 fi
 
-# Step 1: Clean & Build Release App
+# Step 2: Clean & Build Release App
 info "Building iSimulator in Release configuration..."
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
@@ -202,7 +332,7 @@ fi
 
 success "Successfully built iSimulator.app"
 
-# Step 2: Code Sign, Notarize & Package
+# Step 3: Code Sign, Notarize & Package
 NOTARY_KEYCHAIN_PROFILE="${NOTARY_KEYCHAIN_PROFILE:-${NOTARYTOOL_PROFILE:-${KEYCHAIN_PROFILE:-}}}"
 
 has_notary_credentials() {
@@ -303,28 +433,11 @@ cd "$REPO_ROOT"
 success "Package archives created: $ZIP_NAME and $VERSIONED_ZIP_NAME"
 
 if [[ "$DRY_RUN" == true ]]; then
-    warn "Dry-run mode active. Skipping git tag and GitHub release step."
+    warn "Dry-run mode active. Skipping git commit, tag, and GitHub release step."
     info "Generated files in temporary build location:"
     ls -lh "$BUILD_DIR/$ZIP_NAME" "$BUILD_DIR/$VERSIONED_ZIP_NAME"
     success "Dry run complete!"
     exit 0
-fi
-
-# Step 3: Git Tagging
-if [[ "$SKIP_TAG" == false ]]; then
-    if git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
-        info "Git tag $TAG_NAME already exists locally."
-    else
-        info "Creating Git tag $TAG_NAME..."
-        git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
-    fi
-
-    if git ls-remote --tags origin | grep -q "refs/tags/$TAG_NAME"; then
-        info "Git tag $TAG_NAME already exists on remote origin."
-    else
-        info "Pushing Git tag $TAG_NAME to remote origin..."
-        git push origin "$TAG_NAME"
-    fi
 fi
 
 # Step 4: Create GitHub Release
@@ -345,10 +458,28 @@ else
     GH_FLAGS+=("--generate-notes")
 fi
 
-gh release create "$TAG_NAME" \
-    "$BUILD_DIR/$ZIP_NAME" \
-    "$BUILD_DIR/$VERSIONED_ZIP_NAME" \
-    --title "$TAG_NAME" \
-    "${GH_FLAGS[@]}"
+if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+    if [[ "$OVERRIDE_TAG" == true ]]; then
+        info "Existing GitHub release $TAG_NAME found. Deleting to recreate..."
+        gh release delete "$TAG_NAME" --yes
+        gh release create "$TAG_NAME" \
+            "$BUILD_DIR/$ZIP_NAME" \
+            "$BUILD_DIR/$VERSIONED_ZIP_NAME" \
+            --title "$TAG_NAME" \
+            "${GH_FLAGS[@]}"
+    else
+        info "Existing GitHub release $TAG_NAME found. Uploading updated assets..."
+        gh release upload "$TAG_NAME" \
+            "$BUILD_DIR/$ZIP_NAME" \
+            "$BUILD_DIR/$VERSIONED_ZIP_NAME" \
+            --clobber
+    fi
+else
+    gh release create "$TAG_NAME" \
+        "$BUILD_DIR/$ZIP_NAME" \
+        "$BUILD_DIR/$VERSIONED_ZIP_NAME" \
+        --title "$TAG_NAME" \
+        "${GH_FLAGS[@]}"
+fi
 
 success "Release $TAG_NAME published successfully to GitHub!"
