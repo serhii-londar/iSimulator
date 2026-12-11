@@ -120,6 +120,8 @@ public class FileWatch {
         
         FSEventStreamScheduleWithRunLoop(eventStream, runLoop.getCFRunLoop(), CFRunLoopMode.defaultMode.rawValue)
         if !FSEventStreamStart(eventStream) {
+            FSEventStreamInvalidate(eventStream)
+            FSEventStreamRelease(eventStream)
             throw Error.startFailed
         }
         

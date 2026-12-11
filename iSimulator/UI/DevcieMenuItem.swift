@@ -173,7 +173,7 @@ private func createDeviceActionItems(_ device: Device) -> [NSMenuItem] {
     items.insert(statusBarItem, at: 3)
   }
 
-  if device.runtime.osType == .iOS {
+  if device.runtime?.osType == .iOS {
     let pairItem = NSMenuItem.init(title: "Pair", action: nil, keyEquivalent: "")
     pairItem.indentationLevel = 1
     items.insert(pairItem, at: 1)

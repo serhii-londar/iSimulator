@@ -55,7 +55,7 @@ class AppMenu: NSMenu, NSMenuDelegate {
       item.representedObject = action
       self.addItem(item)
     }
-    self.insertItem(createOtherSimLunchAppItem(), at: 2)
+    self.insertItem(createOtherSimLunchAppItem(), at: min(2, self.items.count))
     self.addItem(createSnapshotMenuItem())
     self.addItem(createPrivacyMenuItem())
     let dbPlaceholder = NSMenuItem(title: "Open Database", action: nil, keyEquivalent: "")
@@ -75,7 +75,7 @@ class AppMenu: NSMenu, NSMenuDelegate {
     let otherSimLunchAppItem = NSMenuItem.init(
       title: "Launch From Other Simulator", action: nil, keyEquivalent: "")
     let submenu = NSMenu()
-    let runtimes: [Runtime] = TotalModel.default.runtimes(osType: app.device.runtime.osType)
+    let runtimes: [Runtime] = app.device?.runtime.map { TotalModel.default.runtimes(osType: $0.osType) } ?? []
     var appDeviceItemDic: [String: [NSMenuItem]] = [:]
     runtimes.forEach { (r) in
       var appDeviceItems: [NSMenuItem] = []
@@ -165,6 +165,10 @@ class AppMenu: NSMenu, NSMenuDelegate {
           dbFilePaths.append(fileUrl.path)
         }
       }
+      dbFilePaths.sort {
+        URL(fileURLWithPath: $0).lastPathComponent.localizedCaseInsensitiveCompare(
+          URL(fileURLWithPath: $1).lastPathComponent) == .orderedAscending
+      }
       guard !dbFilePaths.isEmpty else { return }
 
       DispatchQueue.main.async {
@@ -204,7 +208,9 @@ class AppMenu: NSMenu, NSMenuDelegate {
     else {
       return nil
     }
-    let plistFiles = contents.filter { $0.pathExtension.lowercased() == "plist" }
+    let plistFiles = contents
+      .filter { $0.pathExtension.lowercased() == "plist" }
+      .sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
     guard !plistFiles.isEmpty else { return nil }
 
     let item = NSMenuItem(title: "Preferences (.plist)", action: nil, keyEquivalent: "")
@@ -753,6 +759,8 @@ class AppDeleteSnapshotAction {
     NSApp.activate(ignoringOtherApps: true)
     if alert.runModal() == .alertFirstButtonReturn {
       app.deleteSnapshot(named: snapshotName)
+      ToastManager.shared.showToast(
+        message: "Deleted snapshot '\(snapshotName)'", iconName: "trash.fill")
     }
   }
 }
@@ -780,8 +788,8 @@ final class AppInfoView: NSView {
     frame = NSRect(
       x: 0, y: 0, width: AppInfoView.width, height: size.height + AppInfoView.edgeInsets.bottom)
 
-    application.size { (sandboxSize, bundleSize) in
-      self.update(sandboxSize: sandboxSize, bundleSize: bundleSize)
+    application.size { [weak self] (sandboxSize, bundleSize) in
+      self?.update(sandboxSize: sandboxSize, bundleSize: bundleSize)
     }
   }
 

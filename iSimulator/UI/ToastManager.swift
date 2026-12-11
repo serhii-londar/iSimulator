@@ -8,11 +8,14 @@ import Cocoa
 class ToastManager {
   static let shared = ToastManager()
   private var activeToastWindow: NSWindow?
+  private var dismissWorkItem: DispatchWorkItem?
 
   private init() {}
 
   func showToast(message: String, iconName: String = "info.circle.fill") {
     DispatchQueue.main.async {
+      self.dismissWorkItem?.cancel()
+      self.dismissWorkItem = nil
       self.activeToastWindow?.close()
 
       let padding: CGFloat = 16
@@ -54,7 +57,12 @@ class ToastManager {
       container.frame = NSRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
       container.addSubview(label)
 
-      guard let mainScreen = NSScreen.main ?? NSScreen.screens.first else { return }
+      let mouseLocation = NSEvent.mouseLocation
+      let targetScreen =
+        NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
+        ?? NSScreen.main
+        ?? NSScreen.screens.first
+      guard let mainScreen = targetScreen else { return }
       let screenFrame = mainScreen.visibleFrame
       let windowRect = NSRect(
         x: screenFrame.midX - (totalWidth / 2),
@@ -86,7 +94,7 @@ class ToastManager {
           window.animator().alphaValue = 1.0
         },
         completionHandler: {
-          DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+          let workItem = DispatchWorkItem {
             NSAnimationContext.runAnimationGroup(
               { context in
                 context.duration = 0.3
@@ -99,6 +107,8 @@ class ToastManager {
                 }
               })
           }
+          self.dismissWorkItem = workItem
+          DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: workItem)
         })
     }
   }

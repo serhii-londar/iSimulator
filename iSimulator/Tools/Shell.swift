@@ -37,11 +37,27 @@ func shellResult(_ launchPath: String, arguments: [String]) -> (status: Int32, o
         return (-1, "", error.localizedDescription)
     }
     
-    let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-    let outputStr = String(data: outputData, encoding: .utf8) ?? ""
-    let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-    let errorStr = String(data: errorData, encoding: .utf8) ?? ""
+    var outputData = Data()
+    var errorData = Data()
+    let group = DispatchGroup()
+
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+        outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        group.leave()
+    }
+
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+        errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+        group.leave()
+    }
+
     process.waitUntilExit()
+    group.wait()
+
+    let outputStr = String(data: outputData, encoding: .utf8) ?? ""
+    let errorStr = String(data: errorData, encoding: .utf8) ?? ""
     
     return (process.terminationStatus, outputStr, errorStr)
 }

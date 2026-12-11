@@ -191,12 +191,14 @@ struct PlistInspectorView: View {
       case let str as String:
         typeStr = "String"
         valStr = str
-      case let bool as Bool:
-        typeStr = "Boolean"
-        valStr = bool ? "true" : "false"
       case let num as NSNumber:
-        typeStr = "Number"
-        valStr = num.stringValue
+        if CFGetTypeID(num) == CFBooleanGetTypeID() {
+          typeStr = "Boolean"
+          valStr = num.boolValue ? "true" : "false"
+        } else {
+          typeStr = "Number"
+          valStr = num.stringValue
+        }
       case let dict as [String: Any]:
         typeStr = "Dictionary"
         valStr = "{\(dict.count) items}"
@@ -228,6 +230,8 @@ struct PlistInspectorView: View {
 }
 
 class PlistInspectorWindowController: NSWindowController {
+  private static var activeControllers: [ObjectIdentifier: PlistInspectorWindowController] = [:]
+
   static func show(title: String, plistPath: String) {
     guard #available(macOS 11.0, *) else {
       NSWorkspace.shared.openFile(plistPath)
@@ -240,6 +244,7 @@ class PlistInspectorWindowController: NSWindowController {
       backing: .buffered,
       defer: false
     )
+    window.isReleasedWhenClosed = false
     window.title = "Plist Inspector - \(title)"
     window.center()
 
@@ -247,7 +252,19 @@ class PlistInspectorWindowController: NSWindowController {
     let hostingController = NSHostingController(rootView: view)
     window.contentViewController = hostingController
 
+    let controller = PlistInspectorWindowController(window: window)
+    let key = ObjectIdentifier(controller)
+    activeControllers[key] = controller
+
+    NotificationCenter.default.addObserver(
+      forName: NSWindow.willCloseNotification,
+      object: window,
+      queue: .main
+    ) { _ in
+      activeControllers.removeValue(forKey: key)
+    }
+
     NSApp.activate(ignoringOtherApps: true)
-    window.makeKeyAndOrderFront(nil)
+    controller.showWindow(nil)
   }
 }

@@ -17,6 +17,7 @@ class BarManager {
   private var watch: SKQueue?
   private var deviceInfoWatch: FileWatch?
   private var refreshTask: DispatchWorkItem?
+  private let refreshLock = NSLock()
 
   private init() {
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -39,6 +40,7 @@ class BarManager {
   }
 
   func refresh(immediate: Bool = false) {
+    refreshLock.lock()
     refreshTask?.cancel()
     let task = DispatchWorkItem { [weak self] in
       guard let `self` = self else { return }
@@ -61,6 +63,7 @@ class BarManager {
       }
     }
     self.refreshTask = task
+    refreshLock.unlock()
     if immediate {
       self.queue.async(execute: task)
     } else {
@@ -83,7 +86,9 @@ class BarManager {
       let devices = r.devices
       devices.forEach({ (device) in
         deviceInfoURLPath.append(device.infoURL.path)
-        self.watch?.addPath(device.dataURL.path)  // 模拟器App数量监控
+        if FileManager.default.fileExists(atPath: device.dataURL.path) {
+          self.watch?.addPath(device.dataURL.path)  // 模拟器App数量监控
+        }
         if FileManager.default.fileExists(atPath: device.bundleURL.path) {
           self.watch?.addPath(device.bundleURL.path)
         }
@@ -108,14 +113,18 @@ class BarManager {
       }
     }
     DispatchQueue.main.async {
-      self.deviceInfoWatch = try? FileWatch(
-        paths: deviceInfoURLPath, createFlag: [.UseCFTypes, .FileEvents], runLoop: .current,
-        latency: 1,
-        eventHandler: { [weak self] (event) in
-          if event.flag.contains(.ItemIsFile) && event.flag.contains(.ItemRenamed) {
-            self?.refresh()
-          }
-        })
+      if deviceInfoURLPath.isEmpty {
+        self.deviceInfoWatch = nil
+      } else {
+        self.deviceInfoWatch = try? FileWatch(
+          paths: deviceInfoURLPath, createFlag: [.UseCFTypes, .FileEvents], runLoop: .current,
+          latency: 1,
+          eventHandler: { [weak self] (event) in
+            if event.flag.contains(.ItemIsFile) && event.flag.contains(.ItemRenamed) {
+              self?.refresh()
+            }
+          })
+      }
     }
     let sortKeys = hasAppDeviceItemDic.keys.sorted()
     var pinnedItems: [NSMenuItem] = []

@@ -59,6 +59,7 @@ class SKQueuePath {
 public class SKQueue {
     private var kqueueId: Int32
     private var watchedPaths = [String: SKQueuePath]()
+    private let lock = NSLock()
     private var keepWatcherThreadRunning = false
     public typealias CallClosure = (_ notification: SKQueueNotification, _ path: String) -> Void
     private var callback:CallClosure
@@ -78,35 +79,61 @@ public class SKQueue {
     
     
     public func addPath(_ path: String, notifyingAbout notification: SKQueueNotification = SKQueueNotification.Default) {
-        if addPathToQueue(path, notifyingAbout: notification) == nil {
+        lock.lock()
+        let entry = addPathToQueue(path, notifyingAbout: notification)
+        lock.unlock()
+        if entry == nil {
             NSLog("SKQueue tried to add the path \(path) to watchedPaths, but the SKQueuePath was nil. \nIt's possible that the host process has hit its max open file descriptors limit.")
         }
     }
     
     public func isPathWatched(_ path: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         return watchedPaths[path] != nil
     }
     
     public func removePath(_ path: String) {
+        lock.lock()
+        removePathLocked(path)
+        lock.unlock()
+    }
+
+    private func removePathLocked(_ path: String) {
         if let pathEntry = watchedPaths.removeValue(forKey: path) {
-            Unmanaged<SKQueuePath>.passUnretained(pathEntry).release()
+            var nullts = timespec(tv_sec: 0, tv_nsec: 0)
+            var ev = ev_create(
+                ident: UInt(pathEntry.fileDescriptor),
+                filter: Int16(EVFILT_VNODE),
+                flags: UInt16(EV_DELETE),
+                fflags: 0,
+                data: 0,
+                udata: nil
+            )
+            kevent(kqueueId, &ev, 1, nil, 0, &nullts)
         }
     }
     
     public func removeAllPaths() {
-        watchedPaths.keys.forEach(removePath)
+        lock.lock()
+        Array(watchedPaths.keys).forEach(removePathLocked)
+        lock.unlock()
     }
     
     public func numberOfWatchedPaths() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
         return watchedPaths.count
     }
     
     public func fileDescriptorForPath(_ path: String) -> Int32 {
-        guard watchedPaths[path] != nil else {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = watchedPaths[path] else {
             return -1
         }
         
-        return fcntl(watchedPaths[path]!.fileDescriptor, F_DUPFD)
+        return fcntl(entry.fileDescriptor, F_DUPFD)
     }
     
     private func addPathToQueue(_ path: String, notifyingAbout notification: SKQueueNotification) -> SKQueuePath? {
@@ -132,7 +159,7 @@ public class SKQueue {
             flags: UInt16(EV_ADD | EV_ENABLE | EV_CLEAR),
             fflags: notification.rawValue,
             data: 0,
-            udata: UnsafeMutableRawPointer(Unmanaged<SKQueuePath>.passRetained(watchedPaths[path]!).toOpaque())
+            udata: nil
         )
         
         kevent(kqueueId, &ev, 1, nil, 0, &nullts)
@@ -151,9 +178,13 @@ public class SKQueue {
         while (keepWatcherThreadRunning) {
             let n = kevent(fd, nil, 0, &ev, 1, &timeout)
             if n > 0 && ev.filter == Int16(EVFILT_VNODE) && ev.fflags != 0 {
-                let pathEntry = Unmanaged<SKQueuePath>.fromOpaque(ev.udata).takeUnretainedValue()
-                let notification = SKQueueNotification(rawValue: ev.fflags)
-                self.callback(notification, pathEntry.path)
+                lock.lock()
+                let path = watchedPaths.values.first(where: { UInt($0.fileDescriptor) == ev.ident })?.path
+                lock.unlock()
+                if let path = path {
+                    let notification = SKQueueNotification(rawValue: ev.fflags)
+                    self.callback(notification, path)
+                }
             }
         }
         
@@ -163,7 +194,7 @@ public class SKQueue {
     }
 }
 
-private func ev_create(ident: UInt, filter: Int16, flags: UInt16, fflags: UInt32, data: Int, udata: UnsafeMutableRawPointer) -> kevent {
+private func ev_create(ident: UInt, filter: Int16, flags: UInt16, fflags: UInt32, data: Int, udata: UnsafeMutableRawPointer?) -> kevent {
     var ev = kevent()
     ev.ident = ident
     ev.filter = filter
