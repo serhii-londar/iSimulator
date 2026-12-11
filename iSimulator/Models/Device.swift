@@ -194,12 +194,19 @@ extension Device {
         if self.state == .booted {
             try? self.shutdown()
         }
-        var afterTime = 0.0
-        if self.state == .booted {
-            afterTime = 0.3
+        var result = shellResult("/usr/bin/xcrun", arguments: "simctl", "erase", self.udid)
+        if result.status != 0 {
+            try? self.shutdown()
+            Thread.sleep(forTimeInterval: 0.3)
+            result = shellResult("/usr/bin/xcrun", arguments: "simctl", "erase", self.udid)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + afterTime) {
-            shell("/usr/bin/xcrun", arguments: "simctl", "erase", self.udid)
+        if result.status != 0 {
+            let message = result.err.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw NSError(
+                domain: "iSimulator.Device",
+                code: Int(result.status),
+                userInfo: [NSLocalizedDescriptionKey: message.isEmpty ? "Failed to erase simulator" : message]
+            )
         }
     }
     

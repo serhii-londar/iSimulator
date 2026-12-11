@@ -10,6 +10,11 @@ import Foundation
 
 @discardableResult
 func shell(_ launchPath: String, arguments: [String]) -> (outStr: String, err: String) {
+    let result = shellResult(launchPath, arguments: arguments)
+    return (result.outStr, result.err)
+}
+
+func shellResult(_ launchPath: String, arguments: [String]) -> (status: Int32, outStr: String, err: String) {
     let process = Process()
     if #available(macOS 10.13, *) {
         process.executableURL = URL(fileURLWithPath: launchPath)
@@ -29,15 +34,20 @@ func shell(_ launchPath: String, arguments: [String]) -> (outStr: String, err: S
             process.launch()
         }
     } catch {
-        return ("", error.localizedDescription)
+        return (-1, "", error.localizedDescription)
     }
     
     let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-    let outputStr = String(data: outputData, encoding: .utf8)
+    let outputStr = String(data: outputData, encoding: .utf8) ?? ""
     let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-    let errorStr = String(data: errorData, encoding: .utf8)
+    let errorStr = String(data: errorData, encoding: .utf8) ?? ""
+    process.waitUntilExit()
     
-    return (outputStr ?? "", errorStr ?? "")
+    return (process.terminationStatus, outputStr, errorStr)
+}
+
+func shellResult(_ launchPath: String, arguments: String...) -> (status: Int32, outStr: String, err: String) {
+    return shellResult(launchPath, arguments: arguments)
 }
 
 @discardableResult

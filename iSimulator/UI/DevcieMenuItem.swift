@@ -351,12 +351,24 @@ class DeviceEraseAction: DeviceActionable {
     let response = alert.runModal()
     let deviceState = device.state
     if response == NSApplication.ModalResponse.alertFirstButtonReturn {
-      try? device.erase()
-      switch deviceState {
-      case .booted:
-        try? device.boot()
-      case .shutdown:
-        try? device.shutdown()
+      let targetDevice = device
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          try targetDevice.erase()
+          if deviceState == .booted {
+            try? targetDevice.boot()
+          }
+          DispatchQueue.main.async {
+            BarManager.default.refresh(immediate: true)
+            ToastManager.shared.showToast(
+              message: "Erased \(targetDevice.name)", iconName: "trash")
+          }
+        } catch {
+          DispatchQueue.main.async {
+            ToastManager.shared.showToast(
+              message: "Failed to erase \(targetDevice.name)", iconName: "exclamationmark.triangle")
+          }
+        }
       }
     }
   }
